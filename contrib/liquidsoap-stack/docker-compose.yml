@@ -3,7 +3,7 @@
       image: deepcomp/icecast2
       container_name: icecast2
       env_file:
-        - path: packages/radiobox/.env
+        - path: ../../packages/radiobox/.env
           required: false
       environment:
         - TZ=Europe/Berlin
@@ -23,7 +23,7 @@
       build: ./liquidsoap
       container_name: liquidsoap
       env_file:
-        - path: packages/radiobox/.env
+        - path: ../../packages/radiobox/.env
           required: false
       environment:
         TZ: "Europe/Berlin"
@@ -33,27 +33,29 @@
       volumes:
         - /etc/localtime:/etc/localtime:ro
         - "./mp3:/tmp/liquidsoap/mp3"
-        - "./repeat:/tmp/liquidsoap/repeat"
-        - "./json:/tmp/liquidsoap/json"
+        - "../../packages/radiobox/repeat:/tmp/liquidsoap/repeat"
+        - "../../packages/radiobox/json:/tmp/liquidsoap/json"
         - "./liquidsoap/logs:/tmp/liquidsoap/logs"
       networks:
         - radiobox_network
     radiobox:
-      build: .
+      build:
+        context: ../..
+        dockerfile: contrib/liquidsoap-stack/Dockerfile
       container_name: radiobox
       env_file:
-        - path: packages/radiobox/.env
+        - path: ../../packages/radiobox/.env
           required: false
       restart: always
       environment:
         TZ: "Europe/Berlin"
       volumes:
         - /etc/localtime:/etc/localtime:ro
-        - "./packages/radiobox/logs:/app/packages/radiobox/logs"
-        - "./packages/radiobox/mp3:/app/packages/radiobox/mp3"
-        - "./packages/radiobox/schema:/app/packages/radiobox/schema"
-        - "./packages/radiobox/repeat:/app/packages/radiobox/repeat"
-        - "./packages/radiobox/json:/app/packages/radiobox/json"
+        - "../../packages/radiobox/logs:/app/packages/radiobox/logs"
+        - "../../packages/radiobox/mp3:/app/packages/radiobox/mp3"
+        - "../../packages/radiobox/schema:/app/packages/radiobox/schema"
+        - "../../packages/radiobox/repeat:/app/packages/radiobox/repeat"
+        - "../../packages/radiobox/json:/app/packages/radiobox/json"
       networks:
         - radiobox_network
   networks:

@@ -4,14 +4,16 @@
 #   sudo station/install.sh --env station/local/<host>.env all
 #   sudo station/install.sh --env … wifi service        # single steps
 #
-# Steps (all = in this order): packages node repo build icecast config service
-# power usb journal wifi lan mdns desktop nextcloud health kiosk card. Not in
-# `all`: relay (the receiving box at the desk).
+# Steps (all = in this order): packages node repo build icecast publish config
+# service power usb journal wifi lan mdns desktop nextcloud health kiosk card.
+# Not in `all`: relay (the receiving box at the desk). ROLE in the env file
+# (studio | playout | recorder) picks the config template and what the
+# stream, Icecast and publish steps do.
 # Every step can be run again; it converges instead of piling up.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ALL_STEPS=(packages node repo build icecast config service power usb journal wifi lan mdns desktop nextcloud health kiosk card)
+ALL_STEPS=(packages node repo build icecast publish config service power usb journal wifi lan mdns desktop nextcloud health kiosk card)
 
 say() { printf '\033[1;32m[station]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[station]\033[0m %s\n' "$*" >&2; }
@@ -62,6 +64,12 @@ load_env() {
   : "${HEALTH_ENABLED:=yes}" "${HEALTH_PORT:=4446}" "${KIOSK_ENABLED:=no}"
   : "${LAN_SHARE_ENABLED:=no}" "${LAN_ADDRESS:=10.43.0.1/24}"
   : "${NEXTCLOUD_ENABLED:=no}" "${NEXTCLOUD_PATH:=/}" "${NEXTCLOUD_DIR:=$STATE_DIR/nextcloud}" "${NEXTCLOUD_LABEL:=Nextcloud}"
+  : "${ROLE:=studio}" "${RECORDER_INPUT:=}" "${REPEATS_ENABLED:=no}"
+  : "${PUBLISH_NEXTCLOUD:=no}" "${PUBLISH_NEXTCLOUD_DIR:=Aufnahmen}" "${PUBLISH_NEXTCLOUD_FORMAT:=flac}"
+  : "${PUBLISH_WELOCAL:=no}" "${WELOCAL_URL:=}" "${PUBLISH_WELOCAL_STATUS:=publish}"
+  case "$ROLE" in studio | playout | recorder) ;; *) die "ROLE must be studio, playout or recorder (is: $ROLE)" ;; esac
+  # Only the studio box streams to a playout box and carries the tablets' WLAN by default.
+  if [ "$ROLE" != studio ]; then STREAM_ENABLED=no; fi
   NODE_DIR="$(dirname "$NODE_BIN")"
 }
 
@@ -147,7 +155,9 @@ step_config() {
   install -d -o "$RUN_USER" -m 0750 "$STATE_DIR"
   local tpl="$STATE_DIR/studiobox.template.yaml"
   if [ ! -f "$tpl" ]; then
-    local from="${TEMPLATE_FROM:-$APP_DIR/packages/studiobox/config/studiobox.flow8-session.example.yaml}"
+    local preset="$APP_DIR/packages/studiobox/config/studiobox.flow8-session.example.yaml"
+    [ "$ROLE" = studio ] || preset="$APP_DIR/packages/studiobox/config/studiobox.$ROLE.example.yaml"
+    local from="${TEMPLATE_FROM:-$preset}"
     say "config: template from $from"
     install -o "$RUN_USER" -m 0600 "$from" "$tpl"
     warn "config: check the lines marked ADAPT in $tpl (devices, folders)"
@@ -173,13 +183,17 @@ step_config() {
   fi
   local nc=""
   [ "$NEXTCLOUD_ENABLED" = yes ] && nc="$NEXTCLOUD_DIR"
-  say "config: stream ${url:+on (${STREAM_FORMAT}, mount ${STREAM_MOUNT})}${url:-off}, role tokens, recordings${nc:+, Nextcloud folder}"
+  say "config: role $ROLE, stream ${url:+on (${STREAM_FORMAT}, mount ${STREAM_MOUNT})}${url:-off}, role tokens, recordings${nc:+, Nextcloud folder}"
   as_user env TPL="$tpl" URL="$url" FMT="$STREAM_FORMAT" REC="${RECORDINGS_DIR:-$STATE_DIR/recordings}" \
-    NC_DIR="$nc" NC_LABEL="$NEXTCLOUD_LABEL" \
+    NC_DIR="$nc" NC_LABEL="$NEXTCLOUD_LABEL" ROLE="$ROLE" REC_INPUT="$RECORDER_INPUT" REPEATS="$REPEATS_ENABLED" \
+    PUB_NC="$PUBLISH_NEXTCLOUD" PUB_NC_DIR="$PUBLISH_NEXTCLOUD_DIR" PUB_NC_FORMAT="$PUBLISH_NEXTCLOUD_FORMAT" \
+    NC_URL="${NEXTCLOUD_URL:-}" NC_USER="${NEXTCLOUD_USER:-}" \
+    PUB_WL="$PUBLISH_WELOCAL" PUB_WL_URL="$WELOCAL_URL" PUB_WL_STATUS="$PUBLISH_WELOCAL_STATUS" \
     "$NODE_BIN" -e '
 const fs = require("fs"), crypto = require("crypto"), path = require("path");
 const yaml = require(require.resolve("js-yaml", { paths: [process.argv[1]] }));
-const { TPL, URL, FMT, REC, NC_DIR, NC_LABEL } = process.env;
+const { TPL, URL, FMT, REC, NC_DIR, NC_LABEL, ROLE, REC_INPUT, REPEATS } = process.env;
+const { PUB_NC, PUB_NC_DIR, PUB_NC_FORMAT, NC_URL, NC_USER, PUB_WL, PUB_WL_URL, PUB_WL_STATUS } = process.env;
 const c = yaml.load(fs.readFileSync(TPL, "utf8"));
 c.output = c.output || {};
 c.output.harbor = URL
@@ -193,8 +207,30 @@ const r = (c.meters.roles = c.meters.roles || {});
 r.enabled = true;
 r.tokens = r.tokens || {};
 // The programme for a box at the desk (/stream), with a pinned token so the
-// URL in the config of that box survives a restart here.
-c.output.serve = { ...(c.output.serve || {}), enabled: true };
+// URL in the config of that box survives a restart here. Only the studio
+// box streams; a playout or recorder box has no programme to serve.
+c.output.serve = { ...(c.output.serve || {}), enabled: ROLE === "studio" };
+if (ROLE === "recorder") {
+  // A line input or the stream into one file per airing: no outputs, no player.
+  c.mode = "recorder";
+  c.output.monitor = { ...(c.output.monitor || {}), enabled: false };
+  delete c.filePlayer;
+  if (REC_INPUT) {
+    c.capture = { sampleRate: 48000, channels: 2, blockSize: 1024, ...(c.capture || {}), device: REC_INPUT };
+    c.capture.backend = /^https?:\/\//.test(REC_INPUT) ? "stream" : c.capture.backend === "stream" ? "alsa" : c.capture.backend || "alsa";
+  }
+} else if (ROLE === "playout") {
+  // Files, jingles and the programme repeats into the card prestart picks.
+  c.mode = "playout";
+  c.output.monitor = { backend: "alsa", device: "", ...(c.output.monitor || {}), enabled: true };
+}
+// Where closed recordings go (the secrets come from /etc/studiobox/publish.env).
+if (PUB_NC === "yes" || PUB_WL === "yes") {
+  const pub = (c.publish = c.publish || {});
+  pub.enabled = true;
+  pub.nextcloud = { ...(pub.nextcloud || {}), enabled: PUB_NC === "yes", url: NC_URL, username: NC_USER, dir: PUB_NC_DIR, format: PUB_NC_FORMAT };
+  pub.welocal = { ...(pub.welocal || {}), enabled: PUB_WL === "yes", url: PUB_WL_URL, status: PUB_WL_STATUS };
+}
 // Guests share the WLAN: a token they can guess is a technician they become.
 for (const k of ["tech", "host", "guest", "stream"])
   if (!r.tokens[k] || String(r.tokens[k]).length < 12) r.tokens[k] = crypto.randomBytes(12).toString("base64url");
@@ -214,6 +250,11 @@ if (NC_DIR) {
   if (!fp.dirs.some(holds)) fp.dirs.push({ path: NC_DIR, label: NC_LABEL });
   fs.mkdirSync(NC_DIR, { recursive: true });
 }
+// The programme repeats from the recordings in the Nextcloud folder (playout box).
+if (REPEATS === "yes" && c.filePlayer) {
+  const fp = c.filePlayer;
+  fp.repeats = { horizonHours: 36, ...(fp.repeats || {}), enabled: true, dirs: NC_DIR ? [NC_LABEL] : [] };
+}
 fs.writeFileSync(TPL, yaml.dump(c, { lineWidth: 120 }), { mode: 0o600 });
 ' "$APP_DIR"
 }
@@ -221,6 +262,10 @@ fs.writeFileSync(TPL, yaml.dump(c, { lineWidth: 120 }), { mode: 0o600 });
 node_enc() { "$NODE_BIN" -p 'encodeURIComponent(process.argv[1])' "$1"; }
 
 step_icecast() {
+  if [ "$ROLE" != studio ]; then
+    say "icecast: not needed for role $ROLE"
+    return
+  fi
   [ "$STREAM_ENABLED" = yes ] && [ "$STREAM_SERVER" = local ] || {
     say "icecast: not needed"
     return
@@ -532,6 +577,55 @@ step_nextcloud() {
   systemctl start --no-block nextcloud-sync.service
   systemctl start nextcloud-sync.timer
   say "nextcloud: first sync running (journalctl -u nextcloud-sync -f)"
+}
+
+# Where closed recordings go (WeLocal, Nextcloud): the secrets in a root-only
+# file the service reads, the targets in the config template (config step).
+step_publish() {
+  if [ "$PUBLISH_NEXTCLOUD" != yes ] && [ "$PUBLISH_WELOCAL" != yes ]; then
+    say "publish: off"
+    return
+  fi
+  local cred=/etc/studiobox/publish.env ncpw="" token="" try
+  if [ -f "$cred" ]; then
+    ncpw="$(sed -n "s/^STUDIOBOX_NEXTCLOUD_PASSWORD='\(.*\)'$/\1/p" "$cred")"
+    token="$(sed -n "s/^STUDIOBOX_WELOCAL_TOKEN='\(.*\)'$/\1/p" "$cred")"
+  fi
+  if [ "$PUBLISH_NEXTCLOUD" = yes ]; then
+    [ -n "${NEXTCLOUD_URL:-}" ] || set_env NEXTCLOUD_URL "$(ask 'Nextcloud address (https://…)')"
+    set_env NEXTCLOUD_URL "${NEXTCLOUD_URL%/}"
+    [[ "$NEXTCLOUD_URL" == https://* ]] || die "publish: NEXTCLOUD_URL must start with https://"
+    [ -n "${NEXTCLOUD_USER:-}" ] || set_env NEXTCLOUD_USER "$(ask 'Nextcloud user')"
+    # The sync step's app password serves the uploads too, when it has one.
+    local nc=/etc/studiobox/nextcloud.env
+    if [ -z "$ncpw" ] && [ -f "$nc" ] && grep -qxF "NC_USER='$NEXTCLOUD_USER'" "$nc"; then
+      ncpw="$(sed -n "s/^NC_PASSWORD='\(.*\)'$/\1/p" "$nc")"
+    fi
+    if [ -n "$ncpw" ] && nextcloud_login_ok "$NEXTCLOUD_USER" "$ncpw"; then
+      say "publish: Nextcloud login as $NEXTCLOUD_USER works, keeping it"
+    else
+      say "publish: create an app password for $NEXTCLOUD_USER at $NEXTCLOUD_URL"
+      for try in 1 2 3; do
+        ncpw="$(ask "App password for $NEXTCLOUD_USER" secret)" || exit 1
+        [[ "$ncpw" != *[\'[:space:]]* ]] && nextcloud_login_ok "$NEXTCLOUD_USER" "$ncpw" && break
+        warn "publish: login failed (attempt $try of 3)"
+        ncpw=""
+      done
+      [ -n "$ncpw" ] || die "publish: no working Nextcloud login"
+    fi
+  fi
+  if [ "$PUBLISH_WELOCAL" = yes ]; then
+    [ -n "${WELOCAL_URL:-}" ] || set_env WELOCAL_URL "$(ask 'WeLocal API address (https://…/api)')"
+    [[ "$WELOCAL_URL" == http* ]] || die "publish: WELOCAL_URL must be an http(s) URL"
+    [ -n "$token" ] || token="$(ask 'WeLocal API token' secret)"
+    [ -n "$token" ] || die "publish: no WeLocal token"
+  fi
+  install -d -m 0755 /etc/studiobox
+  (
+    umask 077
+    printf "STUDIOBOX_NEXTCLOUD_PASSWORD='%s'\nSTUDIOBOX_WELOCAL_TOKEN='%s'\n" "$ncpw" "$token" >"$cred"
+  )
+  say "publish: ${PUBLISH_NEXTCLOUD/yes/Nextcloud ($PUBLISH_NEXTCLOUD_DIR, $PUBLISH_NEXTCLOUD_FORMAT) }${PUBLISH_WELOCAL/yes/WeLocal }- secrets in $cred (root only)"
 }
 
 # The health page (station/bin/health.js): its own service, so it still

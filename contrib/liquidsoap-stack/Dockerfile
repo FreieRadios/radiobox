@@ -1,5 +1,6 @@
-# The radiobox autopilot as a container (the earlier Liquidsoap/Icecast stack;
-# a station box runs the packages as systemd services, see station/).
+# The radiobox autopilot as a container, part of the retired Liquidsoap/Icecast
+# stack (contrib/liquidsoap-stack/README.md). Build context: the repository
+# root (docker compose -f contrib/liquidsoap-stack/docker-compose.yml build).
 # Not rebuilt since the move to packages/radiobox on 2026-11-02.
 FROM node:20-alpine AS builder
 

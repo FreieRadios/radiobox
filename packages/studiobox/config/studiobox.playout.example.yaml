@@ -1,0 +1,71 @@
+# studiobox at the desk (`mode: playout`): files, jingles and the programme's
+# repeats from a Nextcloud folder into a sound card, no capture, no DSP. The
+# station installer (station/) takes this as the template for ROLE=playout;
+# the lines marked ADAPT are what a box needs set.
+mode: playout
+
+capture:
+  # No capture here; only the block clock (sample rate, block size).
+  sampleRate: 48000
+  channels: 2
+  blockSize: 4096
+
+output:
+  monitor:
+    enabled: true
+    backend: alsa
+    device: plughw:CARD=Device,DEV=0 # ADAPT (the installer picks OUTPUT_CARDS at every start)
+    bufferMs: 2000
+    periodMs: 20
+  harbor: { enabled: false }
+  backup: { enabled: false }
+
+filePlayer:
+  enabled: true
+  dirs:
+    # The Nextcloud folder the installer keeps in sync (NEXTCLOUD_DIR); the
+    # `config` step adds it when it is missing. Only `hasScheduled` folders
+    # are scanned for YYYYMMDD-HHMMSS file names.
+    - path: /var/lib/studiobox/nextcloud # ADAPT
+      label: Nextcloud
+      hasScheduled: true
+      hideEmpty: false
+  label: Zuspieler
+  fadeOutMs: 800
+  prebufferMs: 500
+  autoPlay:
+    enabled: true
+    scanSeconds: 10
+    graceSeconds: 30
+  # The programme's repeats: the recording of the original airing, found in
+  # the folders named by the original's stamp (see studiobox.example.yaml).
+  repeats:
+    enabled: true
+    dirs: [Nextcloud]
+    horizonHours: 36
+  bed:
+    enabled: true
+    dir: /var/lib/studiobox/nextcloud/Betten # ADAPT: the bed files
+    gainDb: -6
+    fadeInMs: 1500
+    fadeOutMs: 2500
+    havarie: { enabled: true, afterSeconds: 10, belowDb: -50 }
+
+# The programme, for now/next and the repeats; cached beside the state file.
+blyxa:
+  enabled: true
+  url: https://blyxa.example.net # ADAPT
+  app: radioz-programm # ADAPT
+  username: studiobox
+  password: '' # or STUDIOBOX_BLYXA_PASSWORD
+  pollSeconds: 60
+
+meters:
+  enabled: true
+  port: 4445
+  fps: 4
+  roles:
+    enabled: true
+    tokens: { tech: '', host: '', guest: '', stream: '' } # the installer pins them
+
+stateFile: /var/lib/studiobox/session-state.json

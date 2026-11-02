@@ -18,10 +18,9 @@ workspace. `packages/radiobox` is the classic radiobox library and autopilot,
 but runs as its own long-lived service, `packages/programme` the shared
 programme package (blyxa client, schedule rules, now/next) and
 `packages/publish` the shared publishing package (Nextcloud, WeLocal, FTP,
-retry queue). studiobox also
-has a low-footprint `mode: playout` (file player + web UI +
-timestamp-scheduled auto-play, no capture/DSP) that replaces the liquidsoap
-play-by-filename container on machines too small for the docker stack — see
+retry queue). studiobox has three roles (`mode:`): `live`, `playout` (file
+player + web UI + scheduled files and the programme's repeats, no
+capture/DSP) and `recorder` (one file per airing, published) — see
 `packages/studiobox/AGENTS.md`. The architecture plan (roles per box, the
 retirement of the Liquidsoap stack) is `docs/analysis/architecture-2026-10-28.md`.
 
@@ -84,10 +83,10 @@ radiobox/
 ├── packages/programme/      the programme from blyxa: device client, schedule rules, airings (shared)
 ├── packages/publish/        Nextcloud, WeLocal and FTP clients + the persisted publish queue (shared)
 ├── packages/studiobox/      live multichannel auto-mixer and playout (see its own AGENTS.md)
-├── station/                 installer: a machine becomes a studiobox station (systemd, WLAN, Icecast, Nextcloud, health)
-├── liquidsoap/, icecast/    the earlier on-air stack (.liq presets, mounts) — being retired, see the plan
-├── docs/analysis/           dated analyses and the checks behind them (AURA comparison, parity, architecture plan)
-└── docker-compose.yml       the earlier container stack (liquidsoap, icecast2, radiobox autopilot)
+├── station/                 installer: a machine becomes a studiobox box of a role (studio | playout | recorder)
+├── contrib/liquidsoap-stack the retired Liquidsoap/Icecast/Docker stack, kept for a station still running it
+├── contrib/scripts          old service units and setup scripts (retired)
+└── docs/analysis/           dated analyses and the checks behind them (AURA comparison, parity, architecture plan)
 ```
 
 ## Roles of a box
@@ -101,8 +100,9 @@ programme, retiring the Liquidsoap stack).
 
 ## Gotchas
 
-- All roles share one root `.env`; switching behaviour usually means flipping
-  flags, not editing code. Don't hardcode what belongs in `.env`.
+- The autopilot's settings are its `.env` in `packages/radiobox`; a station
+  box's are `station.env` plus the YAML template (`station/`). Don't hardcode
+  what belongs there.
 - The programme comes from a `BroadcastSource`: the xlsx sheet
   (`BroadcastSchema`) or blyxa's exports (`BroadcastSourceBlyxa`), chosen by
   `SCHEDULE_SOURCE=xlsx|blyxa` (default `xlsx`; `BLYXA_URL`, `BLYXA_USERNAME`,

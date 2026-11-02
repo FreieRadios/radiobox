@@ -75,6 +75,19 @@ if (wanted.length) {
   }
 }
 
+// The recorder box's input, settable in station.env (a card, or the stream's
+// URL): changes there count without editing the template.
+if (process.env.RECORDER_INPUT && cfg.mode === 'recorder') {
+  const input = process.env.RECORDER_INPUT;
+  cfg.capture = { sampleRate: 48000, channels: 2, blockSize: 1024, ...(cfg.capture || {}), device: input };
+  cfg.capture.backend = /^https?:\/\//.test(input)
+    ? 'stream'
+    : cfg.capture.backend === 'stream'
+      ? 'alsa'
+      : cfg.capture.backend || 'alsa';
+  console.log(`studiobox prestart: recorder input ${input} (${cfg.capture.backend})`);
+}
+
 // The health page (the kiosk screen): linked from the technician's menu.
 if (
   (process.env.HEALTH_ENABLED || 'yes') === 'yes' &&

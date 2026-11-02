@@ -12,10 +12,12 @@ One repository, three packages, one installer:
 | [`packages/publish`](packages/publish/README.md) | `@freieradios/publish`: Nextcloud, WeLocal and FTP clients and a persisted queue that retries every target on its own. Shared. |
 | [`station/`](station/README.md) | Turns a machine into a studiobox station: systemd, studio WLAN, Icecast, Nextcloud sync, health page, kiosk, relay box. |
 
-`liquidsoap/`, `icecast/` and `docker-compose.yml` are the earlier
-Liquidsoap/Icecast stack; the plan in
-[`docs/analysis/architecture-2026-10-28.md`](docs/analysis/architecture-2026-10-28.md)
-retires it in favour of studiobox roles.
+A station runs several boxes from this repository, each one role of
+studiobox (`studio`, `playout`, `recorder`), set up by the installer. The
+earlier Liquidsoap/Icecast container stack is kept under
+[`contrib/liquidsoap-stack/`](contrib/liquidsoap-stack/README.md); the plan
+in [`docs/analysis/architecture-2026-10-28.md`](docs/analysis/architecture-2026-10-28.md)
+says why and what replaced it.
 
 ## Setup
 

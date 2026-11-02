@@ -508,6 +508,30 @@ async function collect() {
       send.push(item('Aufnahme', s.recording ? 'läuft' : 'aus', s.recording ? 'rec' : 'info'));
     if (s.streaming !== null && s.streaming !== undefined)
       send.push(item('Stream', s.streaming ? 'läuft' : 'aus', s.streaming ? 'ok' : 'info'));
+    if (s.recorder) {
+      const r = s.recorder;
+      send.push(
+        item(
+          'Aufnahme von',
+          r.armed ? r.show || 'wartet auf die nächste Sendung' : 'aus (nicht scharf)',
+          r.armed ? (r.show ? 'rec' : 'info') : 'warn',
+          r.armed && r.show && r.peakDb < -60 ? 'Eingang still' : ''
+        )
+      );
+    }
+    if (s.publish) {
+      const p = s.publish;
+      send.push(
+        item(
+          'Veröffentlichung',
+          p.open ? `${p.open} offen` : 'nichts offen',
+          p.failed || p.lost ? 'warn' : 'info',
+          [p.failed ? `${p.failed} mit Fehler` : '', p.lost ? `${p.lost} Datei(en) fehlen` : '']
+            .filter(Boolean)
+            .join(' · ')
+        )
+      );
+    }
     if (s.air) {
       const a = s.air;
       const words = {

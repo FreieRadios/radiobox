@@ -264,3 +264,32 @@ step 5's UI, not after.
   titles and a 24/7 stream role matter; today it is the station's stream
   PC).
 - Who holds a write-scoped blyxa account for a server-side box.
+
+## 7. Status (2026-11-02)
+
+Steps 0 to 8 are done on `feat/schedule-source-eve` (one commit each):
+
+- 0 — the blyxa migration committed; the `.idea`/`.junie` cleanup.
+- 1 — repeats count wall-clock hours; the metadata loop survives an empty
+  slot; the root tests run without station data. **Still to deploy on the
+  z-radiobox** (or retire that box, see 7) before 2027-03-28.
+- 2 — `packages/radiobox`, the root a plain workspace, CI workflow.
+- 3 — `@freieradios/publish`: Nextcloud, WeLocal, FTP, the retry queue;
+  the radiobox connectors delegate to it. WeLocal stays a target beside
+  Nextcloud (the station still consumes it).
+- 4 — the rules and episodes cached on disk (`blyxa.cacheFile`).
+- 5 — `mode: recorder` with the MP3 and the publish queue; the live mixer
+  publishes its stereo file too; "Veröffentlichung" on Einstellungen.
+- 6 — `filePlayer.repeats`: the programme's repeats from the recordings,
+  timestamp files as the override, missing ones reported.
+- 7 — the installer's `ROLE` (studio | playout | recorder), the `publish`
+  step, `RECORDER_INPUT`, `REPEATS_ENABLED`; the Liquidsoap/Icecast/Docker
+  stack and the old scripts under `contrib/`.
+- 8 is open: the per-box read-only `/api` and the fleet page, after the
+  page refactoring (roadmap M2.1). Also open: step 9 (write-back to blyxa
+  through declared actions, a native harbor input, the Sendeweiche).
+
+Not yet run on hardware: the recorder role against a real line input or
+stream, the playout role's repeats on the Pi, the installer's new steps on
+a blank machine. The tests cover the pipelines with fake captures and
+recorders, the queue with fake targets, and every example config.

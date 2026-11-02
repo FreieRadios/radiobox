@@ -29,6 +29,23 @@ In the firmware (BIOS/UEFI): **power on after AC loss** ("Restore on AC power
 loss: Power On"), so a power cut or a switched power strip brings the station
 back by itself. Laptops often can't, then press the button.
 
+## Which role
+
+`ROLE` in the env file says what the box is. **`studio`** (default): the
+mixer with the Flow 8, the studio WLAN for the tablets, the recording, the
+stream to a playout box. **`playout`**: a Pi at the desk playing files,
+jingles and the programme's repeats (`REPEATS_ENABLED=yes`: the recordings
+in the Nextcloud folder, found by the original airing's stamp) into its
+sound card, no capture. **`recorder`**: the station's recorder, a line
+input or the station's stream (`RECORDER_INPUT`) into one file per airing
+of the programme with an MP3 beside it, published to WeLocal and Nextcloud
+(`PUBLISH_*`, the `publish` step asks for the secrets). The role picks the
+config template (`studiobox.<role>.example.yaml`; the Flow 8 session
+preset for studio) and which steps do something: Icecast and the stream
+only for `studio`, the WLAN wherever `AP_ENABLED=yes`. One machine with two
+jobs (recorder and playout on the old repeat box) gets two checkouts and
+two env files, or one role now and the other later.
+
 ## A blank machine
 
 ```bash
@@ -51,8 +68,9 @@ sudo systemctl restart studiobox
 | `node`      | Node 20 from apt (or `NODE_BIN`), yarn 1.22.22                                                                                                                                  |
 | `repo`      | the `RUN_USER` (in group `audio`), a clone at `APP_DIR` if there is none                                                                                                        |
 | `build`     | `yarn install` + build — skipped while the checkout has uncommitted changes                                                                                                     |
-| `icecast`   | an Icecast on :8000 (apt `icecast2`; a running `icecast2` container is reused)                                                                                                  |
-| `config`    | `STATE_DIR/studiobox.template.yaml`, created once; patched with the stream, random role tokens (≥ 12 chars), the recordings folder and the Nextcloud folder                     |
+| `icecast`   | `studio` only: an Icecast on :8000 (apt `icecast2`; a running `icecast2` container is reused)                                                                                   |
+| `publish`   | only with `PUBLISH_NEXTCLOUD=yes` / `PUBLISH_WELOCAL=yes`: asks for the Nextcloud app password and the WeLocal token, kept in `/etc/studiobox/publish.env` (root only)        |
+| `config`    | `STATE_DIR/studiobox.template.yaml`, created once from the role's preset; patched with the role, the stream, random role tokens (≥ 12 chars), the recordings folder, the Nextcloud folder, the publish targets |
 | `service`   | `studiobox.service`: starts at boot, restarts on failure, `Nice=-10`; picks the output card at every start (`bin/prestart.js`)                                                  |
 | `power`     | never suspends; lid, suspend and hibernate keys ignored                                                                                                                         |
 | `usb`       | no USB autosuspend (a sleeping audio interface drops out)                                                                                                                       |

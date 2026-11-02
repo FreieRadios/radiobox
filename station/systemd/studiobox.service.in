@@ -10,6 +10,8 @@ User=@RUN_USER@
 SupplementaryGroups=audio
 WorkingDirectory=@APP_DIR@/packages/studiobox
 EnvironmentFile=/etc/studiobox/station.env
+# The publish secrets (WeLocal token, Nextcloud app password), when set up.
+EnvironmentFile=-/etc/studiobox/publish.env
 Environment=PATH=@NODE_DIR@:/usr/local/bin:/usr/bin:/bin
 Environment=NODE_ENV=production
 # Picks the output card that is plugged in now and renders the config.
