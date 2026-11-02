@@ -6,7 +6,9 @@
 // Copies the template and points `output.monitor` at the first sound card
 // from OUTPUT_CARDS that is plugged in now (`plughw:CARD=<id>,DEV=0`); with
 // none of them present the local output is switched off and the stream
-// carries the programme alone. Runs as ExecStartPre, so the choice is made
+// carries the programme alone. With the health page on (HEALTH_ENABLED,
+// default yes) `meters.healthPort` is set to HEALTH_PORT, so the
+// technician's menu links it. Runs as ExecStartPre, so the choice is made
 // again at every (re)start.
 'use strict';
 const fs = require('node:fs');
@@ -71,6 +73,15 @@ if (wanted.length) {
         (cfg.output.harbor && cfg.output.harbor.enabled ? ', programme goes to the stream' : '')
     );
   }
+}
+
+// The health page (the kiosk screen): linked from the technician's menu.
+if (
+  (process.env.HEALTH_ENABLED || 'yes') === 'yes' &&
+  cfg.meters &&
+  cfg.meters.healthPort == null
+) {
+  cfg.meters.healthPort = Number(process.env.HEALTH_PORT || 4446);
 }
 
 const header =

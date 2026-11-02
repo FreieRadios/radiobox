@@ -1,0 +1,25 @@
+{
+  "name": "@freieradios/programme",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "The station's programme from blyxa: a read-only device client, the schedule rules, and what airs when (now and next), shared by radiobox and studiobox.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "jest --config ../../jest.config.ts --rootDir ../.. packages/programme"
+  },
+  "dependencies": {
+    "luxon": "^3.4.4"
+  },
+  "devDependencies": {
+    "@types/luxon": "^3.4.2",
+    "@types/node": "^20.14.9",
+    "typescript": "^5.5.3"
+  }
+}

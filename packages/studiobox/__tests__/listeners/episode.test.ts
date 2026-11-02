@@ -72,7 +72,7 @@ describe('pickEpisode', () => {
 });
 
 describe('buildGuide', () => {
-  it('keeps the order eve serves and renders the notes', () => {
+  it('keeps the order blyxa serves and renders the notes', () => {
     const [ep] = parseEpisodes({ rows: [row()] });
     const g = buildGuide(
       ep,

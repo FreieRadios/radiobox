@@ -94,6 +94,11 @@
  .mt{font-size:clamp(3rem,13vmin,6.5rem);font-weight:800;line-height:1}
  .ma{min-height:1.4em;font-size:clamp(1rem,3.4vmin,1.625rem);color:var(--muted)}
  .clock{margin-left:auto;text-align:right}
+ /* The show on air and the next one (blyxa's plan), small: the mic comes first. */
+ .prog{min-width:0;display:flex;flex-direction:column;gap:4px}
+ .pnow{font-size:clamp(1.125rem,3.4vmin,1.625rem);font-weight:600;overflow-wrap:anywhere}
+ .pnow.idle{color:var(--muted);font-weight:400}
+ .pnote{color:var(--warn)}
  .cl{font-size:clamp(.875rem,2.4vmin,1.125rem);color:var(--muted)}
  .ct{font-size:clamp(1.75rem,7vmin,3.5rem);font-weight:700;line-height:1}
  @media (prefers-contrast:more){
@@ -127,6 +132,12 @@
   <div class="mt" id="mTime"></div>
   <div class="ma" id="mAfter"></div>
  </div>
+ <div id="prog" class="prog" hidden>
+  <div class="cl">Sendung</div>
+  <div class="pnow idle" id="pNow"></div>
+  <div class="cl" id="pNext"></div>
+  <div class="cl pnote" id="pNote" hidden></div>
+ </div>
  <div class="clock">
   <div class="cl" id="cLabel">Uhrzeit</div>
   <div class="ct" id="clock">–</div>
@@ -149,6 +160,7 @@
  var all=null;          // the mic labels this box has, once a snapshot arrived
  var picking=false,sel=[];
  var last=null,skew=0,clockFmt=SB.timeFormat(undefined,true);
+ var hmFmt=SB.timeFormat(undefined,false),dayFmt=SB.weekdayFormat(undefined),prog=null;
  var micsEl=$('mics'),setupEl=$('setup'),pickEl=$('pick');
  // prefers-reduced-motion: the bar moves 5 times a second instead of 20.
  var calm=!!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches),drawnAt=0;
@@ -274,13 +286,23 @@
  // goes on air.
  function tick(){if(!last)return;
   var c=SB.clockOf(last,skew,Date.now());
-  put($('cLabel'),c.label);put($('clock'),clockFmt.format(c.ms));}
+  put($('cLabel'),c.label);put($('clock'),clockFmt.format(c.ms));renderProg(c.ms);}
+ // The show on air and the next one, on the same clock.
+ function renderProg(now){
+  var v=SB.programme(prog,now,function(ms){return hmFmt.format(ms);},function(ms){return dayFmt.format(ms);});
+  $('prog').hidden=!v;if(!v)return;
+  $('pNow').className='pnow'+(v.name?'':' idle');
+  put($('pNow'),v.name?v.name+(v.episode?' – '+v.episode:''):v.now);
+  put($('pNext'),[v.name?v.until:'',v.next].filter(Boolean).join(' · '));
+  $('pNote').hidden=!v.note;put($('pNote'),v.note);}
  setInterval(tick,250);
 
  SB.connect({
   onState:function(st){document.body.className=st;
    put($('conn'),st==='lost'?'Verbindung weg – verbinde neu …':'Verbinde …');},
-  onHello:function(h){if(h.tz)clockFmt=SB.timeFormat(h.tz,true);SB.techBack(h);},
+  onHello:function(h){if(h.tz){clockFmt=SB.timeFormat(h.tz,true);hmFmt=SB.timeFormat(h.tz,false);
+   dayFmt=SB.weekdayFormat(h.tz);}SB.techBack(h);},
+  onProgramme:function(p){prog=p;tick();},
   onSnapshot:onSnapshot
  });
 

@@ -6,8 +6,9 @@ import {
   getNextcloud,
   getRecorder,
   getSchedule,
-  getSchema,
+  getSource,
   getWelocal,
+  scheduleSource,
   writeRepeatsPlaylist,
   putSchemaToFTP,
   updateStreamMeta,
@@ -18,10 +19,12 @@ import { cleanupFile } from './helper/files';
 
 const run = async () => {
   console.log(`[autopilot] Current dir is ${__dirname}`);
-  await fetchSchemaFromNextcloud();
+  if (scheduleSource() === 'xlsx') {
+    await fetchSchemaFromNextcloud();
+  }
 
   const now = DateTime.now();
-  const schema = getSchema();
+  const schema = await getSource();
 
   writeRepeatsPlaylist(schema, now, 1);
 };

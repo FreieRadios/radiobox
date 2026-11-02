@@ -1,14 +1,15 @@
-import { ListenersConfig } from '../../src/config/schema';
-import { FetchLike } from '../../src/listeners/eve-session';
+import { FetchLike } from '@freieradios/programme';
+import { BlyxaConfig } from '../../src/config/schema';
 import {
   ListenerFeed,
   ListenerStatus,
   SocketFactory,
   selectFeedback,
 } from '../../src/listeners/feed';
+import { ProgrammeStatus } from '../../src/listeners/programme';
 
-const at = (y: number, mo: number, d: number, h: number, mi = 0) =>
-  new Date(y, mo - 1, d, h, mi).getTime();
+const at = (y: number, mo: number, d: number, h: number, mi = 0, sec = 0) =>
+  new Date(y, mo - 1, d, h, mi, sec).getTime();
 
 // Wednesday 30 September 2026: Wochenmarkt 18–19, Stadtgeflüster 19–20.
 const RULES = [
@@ -36,8 +37,8 @@ const RULES = [
 
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 
-/** eve's three exports behind a login; `down` makes it unreachable. */
-function fakeEve() {
+/** blyxa's three exports behind a login; `down` makes it unreachable. */
+function fakeBlyxa() {
   const urls: string[] = [];
   const data = {
     comments: [
@@ -58,22 +59,27 @@ function fakeEve() {
       { slug: 'wochenmarkt', hearts: 7 },
       { slug: 'stadtgefluester', hearts: 2 },
     ],
-    /** The guide's exports; null: an eve that does not have them (404). */
+    /** The guide's exports; null: a blyxa that does not have them (404). */
     episodes: null as Record<string, unknown>[] | null,
     topics: {} as Record<string, Record<string, unknown>[]>,
     questions: {} as Record<string, Record<string, unknown>[]>,
   };
   let down = false;
+  let refuse = false;
   const res = (status: number, body: unknown) => ({
     ok: status < 300,
     status,
     json: () => Promise.resolve(body),
   });
   const fetch: FetchLike = async (url) => {
-    const path = url.replace('http://eve', '');
+    const path = url.replace('http://blyxa', '');
     urls.push(path);
     if (down) throw new Error('ECONNREFUSED');
-    if (path === '/auth/login') return res(200, { token: 'h.e30.s', refreshToken: 'r' });
+    if (path === '/auth/login') {
+      return refuse
+        ? res(401, { error: 'Invalid credentials' })
+        : res(200, { token: 'h.e30.s', refreshToken: 'r' });
+    }
     if (path.startsWith('/exports/station/schedule-rules')) return res(200, { rows: RULES });
     if (path.startsWith('/exports/station/listener-comments'))
       return res(200, { rows: data.comments });
@@ -92,6 +98,7 @@ function fakeEve() {
     urls,
     data,
     setDown: (d: boolean) => (down = d),
+    setRefuse: (r: boolean) => (refuse = r),
     exports: () => urls.filter((u) => u.includes('/listener-')),
     guide: () => urls.filter((u) => u.includes('/episode')),
   };
@@ -100,32 +107,40 @@ function fakeEve() {
 /** A socket the test drives by hand. */
 function fakeSocket() {
   const handlers: Record<string, (...a: unknown[]) => void> = {};
+  let auth: Parameters<SocketFactory>[1] | null = null;
   const s = {
     active: true,
     connects: 0,
     disconnected: false,
     authed: null as object | null,
     on: (e: string, fn: (...a: unknown[]) => void) => (handlers[e] = fn),
-    connect: () => s.connects++,
+    // Like socket.io: every attempt asks the auth callback again.
+    connect: () => {
+      s.connects++;
+      auth?.((d) => (s.authed = d));
+    },
     disconnect: () => (s.disconnected = true),
     emit: (e: string, ...a: unknown[]) => handlers[e]?.(...a),
   };
-  const factory: SocketFactory = (_url, auth) => {
+  const factory: SocketFactory = (_url, a) => {
+    auth = a;
     auth((d) => (s.authed = d));
     return s as never;
   };
   return { s, factory };
 }
 
-function setup(over: Partial<ListenersConfig> = {}, start = at(2026, 9, 30, 18, 20)) {
+function setup(over: Partial<BlyxaConfig> = {}, start = at(2026, 9, 30, 18, 20)) {
   let clock = start;
-  const eve = fakeEve();
+  const blyxa = fakeBlyxa();
   const sock = fakeSocket();
   const pushed: ListenerStatus[] = [];
+  const progs: ProgrammeStatus[] = [];
+  const warns: string[] = [];
   const feed = new ListenerFeed({
     cfg: {
       enabled: true,
-      url: 'http://eve',
+      url: 'http://blyxa',
       app: 'station',
       username: 'studiobox',
       password: 'demo1234',
@@ -134,16 +149,20 @@ function setup(over: Partial<ListenersConfig> = {}, start = at(2026, 9, 30, 18, 
     },
     clock: () => clock,
     onChange: (s) => pushed.push(s),
-    log: quiet,
-    fetch: eve.fetch,
+    onProgramme: (p) => progs.push(p),
+    log: { ...quiet, warn: (m: string) => warns.push(m) },
+    fetch: blyxa.fetch,
     socket: sock.factory,
   });
   return {
     feed,
-    eve,
+    warns,
+    blyxa,
     sock,
     pushed,
     last: () => pushed[pushed.length - 1],
+    progs,
+    prog: () => progs[progs.length - 1],
     setClock: (ms: number) => (clock = ms),
   };
 }
@@ -187,7 +206,7 @@ describe('ListenerFeed', () => {
       { id: 'c1', text: 'Grüße aus Gostenhof!', receivedAtMs: Date.parse('2026-09-30T16:11:00Z') },
     ]);
     const since = encodeURIComponent(new Date(at(2026, 9, 30, 18)).toISOString());
-    expect(t.eve.exports()).toEqual([
+    expect(t.blyxa.exports()).toEqual([
       `/exports/station/listener-comments?since=${since}`,
       `/exports/station/listener-hearts?since=${since}`,
     ]);
@@ -201,12 +220,12 @@ describe('ListenerFeed', () => {
     const t = setup();
     t.feed.start();
     await settle();
-    const before = t.eve.exports().length;
-    t.eve.data.hearts[0].hearts = 8;
+    const before = t.blyxa.exports().length;
+    t.blyxa.data.hearts[0].hearts = 8;
     for (let i = 0; i < 5; i++)
       t.sock.s.emit('element:changed', { kind: 'created', id: String(i), aspects: ['status'] });
     await jest.advanceTimersByTimeAsync(1_000);
-    expect(t.eve.exports().length - before).toBe(2);
+    expect(t.blyxa.exports().length - before).toBe(2);
     expect(t.last().hearts).toBe(8);
     t.feed.stop();
   });
@@ -226,7 +245,7 @@ describe('ListenerFeed', () => {
     t.feed.start();
     await settle();
     t.setClock(at(2026, 9, 30, 19));
-    // The screen empties on the slot check, before eve has answered.
+    // The screen empties on the slot check, before blyxa has answered.
     jest.advanceTimersByTime(5_000);
     const cleared = t.pushed.find((s) => s.show?.slug === 'stadtgefluester');
     expect(cleared).toMatchObject({ hearts: 0, comments: [] });
@@ -234,20 +253,20 @@ describe('ListenerFeed', () => {
     expect(t.last()).toMatchObject({ show: { slug: 'stadtgefluester' }, hearts: 2 });
     expect(t.last().comments.map((c) => c.id)).toEqual(['c2']);
     const since = encodeURIComponent(new Date(at(2026, 9, 30, 19)).toISOString());
-    expect(t.eve.exports().slice(-1)[0]).toBe(`/exports/station/listener-hearts?since=${since}`);
+    expect(t.blyxa.exports().slice(-1)[0]).toBe(`/exports/station/listener-hearts?since=${since}`);
     t.feed.stop();
   });
 
-  it('asks eve for nothing when the plan has no show on air', async () => {
+  it('asks blyxa for nothing when the plan has no show on air', async () => {
     const t = setup({}, at(2026, 9, 30, 12));
     t.feed.start();
     await settle();
     expect(t.last()).toMatchObject({ show: null, state: 'ok' });
-    expect(t.eve.exports()).toEqual([]);
+    expect(t.blyxa.exports()).toEqual([]);
     t.feed.stop();
   });
 
-  it("uses eve's own window for a pinned show the plan does not have on air", async () => {
+  it("uses blyxa's own window for a pinned show the plan does not have on air", async () => {
     const t = setup({ show: 'stadtgefluester' });
     t.feed.start();
     await settle();
@@ -255,28 +274,28 @@ describe('ListenerFeed', () => {
       pinned: true,
       show: { slug: 'stadtgefluester', name: 'Stadtgeflüster', startMs: null },
     });
-    expect(t.eve.exports()).toEqual([
+    expect(t.blyxa.exports()).toEqual([
       '/exports/station/listener-comments',
       '/exports/station/listener-hearts',
     ]);
     t.feed.stop();
   });
 
-  it('says so when eve is unreachable, keeps the last answer, and recovers', async () => {
+  it('says so when blyxa is unreachable, keeps the last answer, and recovers', async () => {
     const t = setup();
     t.feed.start();
     await settle();
-    t.eve.setDown(true);
+    t.blyxa.setDown(true);
     await jest.advanceTimersByTimeAsync(46_000); // the poll, then the debounce
     expect(t.last()).toMatchObject({ state: 'offline', hearts: 7 });
     expect(t.last().comments).toHaveLength(1);
-    t.eve.setDown(false);
+    t.blyxa.setDown(false);
     await jest.advanceTimersByTimeAsync(46_000);
     expect(t.last().state).toBe('ok');
     t.feed.stop();
   });
 
-  it('knocks again, slower, when eve refuses the socket handshake', async () => {
+  it('knocks again, slower, when blyxa refuses the socket handshake', async () => {
     const t = setup();
     t.feed.start();
     await settle();
@@ -294,20 +313,50 @@ describe('ListenerFeed', () => {
     t.feed.stop();
   });
 
-  it('never writes to eve', async () => {
+  it('says why the socket has no token, once per reason, while the sign-in is refused', async () => {
+    const t = setup();
+    t.blyxa.setRefuse(true);
+    t.feed.start();
+    await settle();
+    t.sock.s.active = false;
+    for (let i = 0; i < 4; i++) {
+      t.sock.s.emit('connect_error', new Error('No token'));
+      await jest.advanceTimersByTimeAsync(60_000);
+    }
+    const socketWarns = t.warns.filter((w) => w.includes('socket'));
+    expect(socketWarns).toHaveLength(1);
+    expect(socketWarns[0]).toMatch(/no sign-in: sign-in as "studiobox" refused/);
+    expect(socketWarns[0]).not.toMatch(/No token/);
+    expect(t.sock.s.authed).toEqual({});
+    // The account is back: the next knock signs in and hands over a token.
+    t.blyxa.setRefuse(false);
+    t.sock.s.emit('connect_error', new Error('No token'));
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(t.sock.s.authed).toEqual({ token: 'h.e30.s' });
+    t.sock.s.emit('connect');
+    // A later refusal is a new reason, said once more.
+    t.sock.s.emit('connect_error', new Error('Invalid token'));
+    expect(t.warns.filter((w) => w.includes('socket'))).toHaveLength(2);
+    expect(t.warns[t.warns.length - 1]).toMatch(/socket refused \(Invalid token\)/);
+    t.feed.stop();
+  });
+
+  it('never writes to blyxa', async () => {
     const t = setup();
     t.feed.start();
     await settle();
     t.sock.s.emit('element:changed', { kind: 'updated', id: 'x' });
     await jest.advanceTimersByTimeAsync(60_000);
-    expect(t.eve.urls.filter((u) => !u.startsWith('/exports/') && u !== '/auth/login')).toEqual([]);
+    expect(t.blyxa.urls.filter((u) => !u.startsWith('/exports/') && u !== '/auth/login')).toEqual(
+      []
+    );
     t.feed.stop();
   });
 });
 
 describe('ListenerFeed — the episode guide', () => {
   const withGuide = (t: ReturnType<typeof setup>) => {
-    t.eve.data.episodes = [
+    t.blyxa.data.episodes = [
       {
         id: 'ep-markt',
         slug: 'wochenmarkt',
@@ -327,11 +376,11 @@ describe('ListenerFeed — the episode guide', () => {
         repeat: true,
       },
     ];
-    t.eve.data.topics['ep-markt'] = [
+    t.blyxa.data.topics['ep-markt'] = [
       { id: 't1', title: 'Linden', cue: 'Wer kennt die Linde?', body: '> Frage' },
       { id: 't2', title: 'Wasser', cue: null, body: null },
     ];
-    t.eve.data.questions['ep-markt'] = [{ id: 'q1', text: 'Wer gießt?', asked: false }];
+    t.blyxa.data.questions['ep-markt'] = [{ id: 'q1', text: 'Wer gießt?', asked: false }];
   };
 
   it('serves the episode of the show on air with its topics and questions', async () => {
@@ -358,7 +407,7 @@ describe('ListenerFeed — the episode guide', () => {
         questions: [{ id: 'q1', text: 'Wer gießt?', asked: false }],
       },
     });
-    expect(t.eve.guide()).toEqual([
+    expect(t.blyxa.guide()).toEqual([
       '/exports/station/episodes',
       '/exports/station/episode-topics?episode=ep-markt',
       '/exports/station/episode-questions?episode=ep-markt',
@@ -366,7 +415,7 @@ describe('ListenerFeed — the episode guide', () => {
     t.feed.stop();
   });
 
-  it("switches to the next show's episode, empty until eve has answered", async () => {
+  it("switches to the next show's episode, empty until blyxa has answered", async () => {
     const t = setup();
     withGuide(t);
     t.feed.start();
@@ -381,26 +430,26 @@ describe('ListenerFeed — the episode guide', () => {
     t.feed.stop();
   });
 
-  it('says so when eve has no episode for the show', async () => {
+  it('says so when blyxa has no episode for the show', async () => {
     const t = setup();
     withGuide(t);
-    t.eve.data.episodes = [];
+    t.blyxa.data.episodes = [];
     t.feed.start();
     await settle();
     expect(t.last()).toMatchObject({ guide: 'none', episode: null, state: 'ok' });
     t.feed.stop();
   });
 
-  it('costs the listener feedback nothing on an eve without the exports', async () => {
+  it('costs the listener feedback nothing on a blyxa without the exports', async () => {
     const t = setup(); // episodes: null -> 404
     t.feed.start();
     await settle();
     expect(t.last()).toMatchObject({ state: 'ok', hearts: 7, guide: 'unavailable' });
     // …and is not asked for again with every refetch.
-    const n = t.eve.guide().length;
+    const n = t.blyxa.guide().length;
     t.sock.s.emit('element:changed', { kind: 'updated', id: 'x' });
     await jest.advanceTimersByTimeAsync(60_000);
-    expect(t.eve.guide().length).toBe(n);
+    expect(t.blyxa.guide().length).toBe(n);
     t.feed.stop();
   });
 
@@ -409,7 +458,7 @@ describe('ListenerFeed — the episode guide', () => {
     withGuide(t);
     t.feed.start();
     await settle();
-    const n = t.eve.guide().length;
+    const n = t.blyxa.guide().length;
     // Three hearts: new elements and links, all within the guide's minimum age.
     for (let i = 0; i < 3; i++) {
       t.sock.s.emit('element:changed', {
@@ -420,20 +469,164 @@ describe('ListenerFeed — the episode guide', () => {
       t.sock.s.emit('relation:changed', { kind: 'created', id: `r${i}`, fromElementId: `h${i}` });
       await jest.advanceTimersByTimeAsync(1_000);
     }
-    expect(t.eve.guide().length).toBe(n);
-    // A question marked as asked in eve: the element is not the episode, so
+    expect(t.blyxa.guide().length).toBe(n);
+    // A question marked as asked in blyxa: the element is not the episode, so
     // it waits out the minimum age…
-    t.eve.data.questions['ep-markt'][0].asked = true;
+    t.blyxa.data.questions['ep-markt'][0].asked = true;
     t.sock.s.emit('element:changed', { kind: 'updated', id: 'q-elem', aspects: ['asked'] });
     await jest.advanceTimersByTimeAsync(10_000);
     t.sock.s.emit('element:changed', { kind: 'updated', id: 'q-elem', aspects: ['asked'] });
     await jest.advanceTimersByTimeAsync(1_000);
     expect(t.last().episode?.questions[0].asked).toBe(true);
     // …while a topic added to the episode itself shows on the next fetch.
-    t.eve.data.topics['ep-markt'].push({ id: 't3', title: 'Laub' });
+    t.blyxa.data.topics['ep-markt'].push({ id: 't3', title: 'Laub' });
     t.sock.s.emit('relation:changed', { kind: 'created', id: 'r9', fromElementId: 'ep-markt' });
     await jest.advanceTimersByTimeAsync(1_000);
     expect(t.last().episode?.topics.map((x) => x.id)).toEqual(['t1', 't2', 't3']);
+    t.feed.stop();
+  });
+});
+
+describe('ListenerFeed — the programme (now and next)', () => {
+  const markt = {
+    slug: 'wochenmarkt',
+    name: 'Wochenmarkt',
+    caption: null,
+    startMs: at(2026, 9, 30, 18),
+    endMs: at(2026, 9, 30, 19),
+    repeat: false,
+  };
+  const gefluester = {
+    slug: 'stadtgefluester',
+    name: 'Stadtgeflüster',
+    caption: null,
+    startMs: at(2026, 9, 30, 19),
+    endMs: at(2026, 9, 30, 20),
+    repeat: false,
+  };
+
+  it('is pending until the rules arrive, then names now and next', async () => {
+    const t = setup();
+    expect(t.feed.programmeStatus()).toMatchObject({ state: 'pending', now: null, next: null });
+    t.feed.start();
+    await settle();
+    expect(t.prog()).toEqual({
+      state: 'ok',
+      now: markt,
+      next: gefluester,
+      episodeTitle: null,
+      rulesAt: expect.any(Number),
+    });
+    t.feed.stop();
+  });
+
+  it('turns over with the plan and pushes nothing when nothing changed', async () => {
+    const t = setup();
+    t.feed.start();
+    await settle();
+    const n = t.progs.length;
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(t.progs.length).toBe(n);
+    t.setClock(at(2026, 9, 30, 19, 0, 1));
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(t.prog()).toMatchObject({ now: gefluester });
+    // Wednesday 30 September is the last one of the month: next is 7 October.
+    expect(t.prog().next).toMatchObject({ slug: 'wochenmarkt', startMs: at(2026, 10, 7, 18) });
+    t.feed.stop();
+  });
+
+  it('turns over on the boundary itself, not up to 30 s later', async () => {
+    const start = at(2026, 9, 30, 18, 59, 50);
+    jest.setSystemTime(start);
+    const t = setup({}, start);
+    t.feed.stop();
+    // A feed on the real (here: fake) clock.
+    const progs: ProgrammeStatus[] = [];
+    const feed = new ListenerFeed({
+      cfg: {
+        enabled: true,
+        url: 'http://blyxa',
+        app: 'station',
+        username: 'u',
+        password: 'p',
+        pollSeconds: 45,
+      },
+      clock: Date.now,
+      onChange: () => {},
+      onProgramme: (p) => progs.push(p),
+      log: quiet,
+      fetch: t.blyxa.fetch,
+      socket: null,
+    });
+    feed.start();
+    await settle();
+    expect(progs[progs.length - 1].now?.slug).toBe('wochenmarkt');
+    await jest.advanceTimersByTimeAsync(10_100);
+    expect(progs[progs.length - 1].now?.slug).toBe('stadtgefluester');
+    feed.stop();
+  });
+
+  it('includes a rerun, flagged, and says when nothing is on', async () => {
+    const t = setup({}, at(2026, 9, 30, 12));
+    t.feed.start();
+    await settle();
+    expect(t.prog()).toMatchObject({ state: 'ok', now: null, next: markt });
+    t.feed.stop();
+  });
+
+  it('keeps the last now and next when blyxa goes away, and says so', async () => {
+    const t = setup();
+    t.feed.start();
+    await settle();
+    t.blyxa.setDown(true);
+    await jest.advanceTimersByTimeAsync(46_000);
+    expect(t.prog()).toMatchObject({ state: 'offline', now: markt, next: gefluester });
+    t.feed.stop();
+  });
+
+  it('carries the title of the episode on air', async () => {
+    const t = setup();
+    t.blyxa.data.episodes = [
+      { id: 'ep-markt', slug: 'wochenmarkt', title: 'Stadtbäume', airDate: '2026-09-30' },
+    ];
+    t.feed.start();
+    await settle();
+    expect(t.prog()).toMatchObject({ now: markt, episodeTitle: 'Stadtbäume' });
+    t.feed.stop();
+  });
+});
+
+describe('ListenerFeed — the show a recording belongs to', () => {
+  it('is the live show on air, with its episode', async () => {
+    const t = setup();
+    t.blyxa.data.episodes = [
+      { id: 'ep-markt', slug: 'wochenmarkt', title: 'Stadtbäume', airDate: '2026-09-30' },
+    ];
+    t.feed.start();
+    await settle();
+    expect(t.feed.recordingShow(at(2026, 9, 30, 18, 30))).toMatchObject({
+      airing: { slug: 'wochenmarkt', startMs: at(2026, 9, 30, 18) },
+      episode: { id: 'ep-markt', title: 'Stadtbäume' },
+    });
+    t.feed.stop();
+  });
+
+  it('is the coming show a few minutes early, its episode read ahead', async () => {
+    const t = setup({}, at(2026, 9, 30, 17, 45));
+    t.blyxa.data.episodes = [
+      { id: 'ep-markt', slug: 'wochenmarkt', title: 'Stadtbäume', airDate: '2026-09-30' },
+    ];
+    t.feed.start();
+    await settle();
+    // Nothing on air yet: no feedback asked for, but the episodes are read.
+    expect(t.blyxa.exports()).toEqual([]);
+    expect(t.blyxa.guide()).toEqual(['/exports/station/episodes']);
+    expect(t.feed.recordingShow(at(2026, 9, 30, 17, 45))).toMatchObject({
+      airing: { slug: 'wochenmarkt' },
+      episode: { id: 'ep-markt' },
+    });
+    // An hour early is a rehearsal, not the show.
+    expect(t.feed.recordingShow(at(2026, 9, 30, 17))).toBeNull();
     t.feed.stop();
   });
 });

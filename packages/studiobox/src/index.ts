@@ -1,7 +1,7 @@
 import { configPathOf, editedFrom, loadConfig } from './config/load';
 import { Pipeline } from './pipeline';
 import { PlayoutPipeline } from './playout';
-import { formatDoctor, runDoctor } from './doctor';
+import { blyxaChecks, formatDoctor, runDoctor, systemEnv } from './doctor';
 import { makeLog } from './util/log';
 
 const log = makeLog('studiobox');
@@ -32,9 +32,14 @@ function main(): void {
   // `studiobox doctor`: the preflight. Checks the machine against this config
   // and exits; nothing is started.
   if (argv.includes('doctor')) {
-    const { text, code } = formatDoctor(runDoctor(cfg));
-    console.log(text);
-    process.exit(code);
+    const env = systemEnv();
+    const doctorCfg = cfg;
+    void blyxaChecks(doctorCfg, env).then((blyxa) => {
+      const { text, code } = formatDoctor([...runDoctor(doctorCfg, env), ...blyxa]);
+      console.log(text);
+      process.exit(code);
+    });
+    return;
   }
 
   // `playout` skips capture/DSP entirely — file player -> local hardware only.

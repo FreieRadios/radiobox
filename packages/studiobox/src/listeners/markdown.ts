@@ -2,7 +2,7 @@
  * The little markdown an episode's guide is written in, as HTML for the
  * operators' page.
  *
- * The scripts and topic notes come from eve, typed by people, and go into the
+ * The scripts and topic notes come from blyxa, typed by people, and go into the
  * page with innerHTML — so everything is escaped first and only a fixed set of
  * tags is ever produced. What the guides use is covered: paragraphs, `###`
  * headings, `>` quotes (a question as it is asked), `-`/`1.` lists and

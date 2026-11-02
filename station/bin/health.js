@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The box's health at a glance, for the kiosk screen and any tablet on the
-// studio WLAN: studiobox (on air, recording, stream), eve and the listeners,
+// studio WLAN: studiobox (on air, recording, stream), blyxa (the programme and the listeners),
 // the signal, the WLAN (which card, which devices), sound cards, network
 // ports, temperatures, load, memory, disk, the software, services.
 //
@@ -96,7 +96,7 @@ const httpGet = (url) =>
 
 // --- studiobox, over its meters WebSocket --------------------------------------
 
-const box = { connected: false, snap: null, at: 0, config: null, listeners: null };
+const box = { connected: false, snap: null, at: 0, config: null, listeners: null, programme: null };
 
 function studioboxConfig() {
   try {
@@ -135,14 +135,18 @@ function watchStudiobox() {
       box.snap = msg;
       box.at = Date.now();
     } else if (msg && msg.type === 'listeners') {
-      // eve's feed, only sent when `listeners` is on in studiobox's config.
+      // blyxa's feed, only sent when `blyxa` is on in studiobox's config.
       box.listeners = msg.status;
+    } else if (msg && msg.type === 'programme') {
+      // Now and next from blyxa's schedule, likewise.
+      box.programme = msg.programme;
     }
   });
   ws.on('error', () => {});
   ws.on('close', () => {
     box.connected = false;
     box.listeners = null;
+    box.programme = null;
     setTimeout(watchStudiobox, 3000);
   });
 }
@@ -538,24 +542,31 @@ async function collect() {
   );
   groups.push({ title: 'Sendung', items: send });
 
-  // eve and the listeners: who listens (Icecast), what eve says about the show.
+  // blyxa and the listeners: who listens (Icecast), what blyxa says about the show.
   const cfg = box.config || {};
   const ev = [];
   for (const m of ice || [])
     ev.push(item('Hörer im Stream', String(m.listeners), 'info', `${m.mount} · Spitze ${m.peak}`));
   if (!ice) ev.push(item('Icecast-Statistik', 'keine Antwort', 'info'));
   const L = box.listeners;
-  const eveHost = (() => {
+  const blyxaHost = (() => {
     try {
-      return new URL(cfg.listeners.url).host;
+      return new URL(cfg.blyxa.url).host;
     } catch {
       return '';
     }
   })();
-  if (!cfg.listeners || !cfg.listeners.enabled) {
-    ev.push(item('eve', 'nicht eingerichtet', 'info', '`listeners` in studiobox.yaml'));
+  const P = box.programme;
+  const airing = (a) =>
+    `${a.name}${a.repeat ? ' (Wdh.)' : ''} · ${hhmm(a.startMs)}–${hhmm(a.endMs)}`;
+  if (cfg.blyxa && cfg.blyxa.enabled && P) {
+    ev.push(item('Jetzt laut Sendeplan', P.now ? airing(P.now) : 'kein Sendeplatz', 'info'));
+    ev.push(item('Danach', P.next ? airing(P.next) : '–', 'info'));
+  }
+  if (!cfg.blyxa || !cfg.blyxa.enabled) {
+    ev.push(item('blyxa', 'nicht eingerichtet', 'info', '`blyxa` in studiobox.yaml'));
   } else if (!L) {
-    ev.push(item('eve', box.connected ? 'wartet' : '–', 'info', eveHost));
+    ev.push(item('blyxa', box.connected ? 'wartet' : '–', 'info', blyxaHost));
   } else {
     const word = {
       ok: ['verbunden', 'ok'],
@@ -565,10 +576,10 @@ async function collect() {
     }[L.state] || [L.state, 'info'];
     ev.push(
       item(
-        'eve',
+        'blyxa',
         word[0],
         word[1],
-        [eveHost, L.updatedMs ? `zuletzt ${ago(Date.now() - L.updatedMs)}` : '']
+        [blyxaHost, L.updatedMs ? `zuletzt ${ago(Date.now() - L.updatedMs)}` : '']
           .filter(Boolean)
           .join(' · ')
       )
@@ -603,7 +614,7 @@ async function collect() {
       )
     );
   }
-  groups.push({ title: 'eve & Hörer', items: ev });
+  groups.push({ title: 'blyxa & Hörer', items: ev });
 
   // Signal: the programme's meters and the capture card as ALSA runs it.
   const sg = [];

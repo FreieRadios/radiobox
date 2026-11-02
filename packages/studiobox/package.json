@@ -6,14 +6,15 @@
   "description": "Live multichannel auto-mixer: captures discrete channels from a USB mixer, applies per-channel DSP + gain-sharing automix + ducking, and streams one lossless FLAC output to a Liquidsoap harbor.",
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsc && rm -rf dist/meters/public && cp -r src/meters/public dist/meters/public",
-    "typecheck": "tsc --noEmit",
+    "build": "tsc -p ../programme && tsc && rm -rf dist/meters/public && cp -r src/meters/public dist/meters/public",
+    "typecheck": "tsc -p ../programme && tsc --noEmit",
     "test": "jest --config ../../jest.config.ts --rootDir ../.. packages/studiobox",
     "dev": "nodemon -e ts,yaml --exec ts-node src/index.ts",
     "start": "node dist/index.js",
     "doctor": "ts-node src/index.ts doctor"
   },
   "dependencies": {
+    "@freieradios/programme": "0.1.0",
     "js-yaml": "^4.1.0",
     "qrcode": "^1.5.4",
     "socket.io-client": "^4.8.1",

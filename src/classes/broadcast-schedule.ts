@@ -3,13 +3,13 @@ import { DateTime, Settings } from 'luxon';
 import {
   Broadcast,
   BroadcastScheduleProps,
+  BroadcastSource,
   DateTimeInput,
   Schedule,
   TimeGrid,
   TimeGridError,
   TimeSlot,
 } from '../types/types';
-import BroadcastSchema from './broadcast-schema';
 import { toDateTime } from '../helper/date-time';
 import * as process from 'node:process';
 
@@ -21,10 +21,8 @@ export default class BroadcastSchedule {
   dateStart: DateTime;
   // Last day of Calendar export
   dateEnd: DateTime;
-  // Location of the .xlsx schema file
-  schema: BroadcastSchema;
-  // Weekday names are required in first row of xlsx schema file
-  weekdayColNames: string[] = [];
+  // Where the programme comes from (the xlsx sheet or blyxa)
+  schema: BroadcastSource;
   // Required to calculate repeats on first day of grid;
   // The prepended day will be sliced before return
   repeatPadding: number;
@@ -42,7 +40,6 @@ export default class BroadcastSchedule {
 
   constructor(props: BroadcastScheduleProps) {
     this.schema = props.schema;
-    this.weekdayColNames = this.schema.weekdayColNames;
 
     this.repeatPadding = props.repeatPadding !== undefined ? props.repeatPadding : 1;
     this.dateStart = toDateTime(props.dateStart, true);
@@ -142,13 +139,16 @@ export default class BroadcastSchedule {
   }
 
   findScheduledBroadcast(schedules: Schedule[], timeSlot: DateTime) {
-    return schedules.find(
-      (schedule) =>
-        schedule.monthsOfYear?.includes(timeSlot.month) &&
+    return schedules.find((schedule) => {
+      // Week of the month and month are those of the day the slot began on.
+      const day = schedule.dayOffset ? timeSlot.minus({ days: schedule.dayOffset }) : timeSlot;
+      return (
+        schedule.monthsOfYear?.includes(day.month) &&
         schedule.weekday === timeSlot.weekday &&
         schedule.hoursOfDay?.includes(timeSlot.hour) &&
-        this.checkNthOfMonth(timeSlot, schedule.nthWeekdaysOfMonth)
-    );
+        this.checkNthOfMonth(day, schedule.nthWeekdaysOfMonth)
+      );
+    });
   }
 
   checkNthOfMonth(timeSlot: DateTime, nthWeekdays: number[]) {
@@ -165,7 +165,9 @@ export default class BroadcastSchedule {
   addRepeats = (timeGrid: TimeGrid) => {
     timeGrid.forEach((timeSlot) => {
       timeSlot.matches
-        .filter((schedule) => schedule.isRepeat === false)
+        // Without an offset there is no repeat (plus({ hours: undefined })
+        // would land on the slot itself and make it its own repeat).
+        .filter((schedule) => schedule.isRepeat === false && schedule.repeatOffset > 0)
         .forEach((schedule) => {
           const repeatTarget = timeSlot.start
             .plus({

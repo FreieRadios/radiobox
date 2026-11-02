@@ -4,7 +4,7 @@ import { IntervalHistogram, monitorEventLoopDelay } from 'node:perf_hooks';
 import { OutputTarget, StudioboxConfig } from './config/schema';
 import { Capture } from './audio/capture';
 import { Encoder } from './audio/encoder';
-import { Recorder, stamp } from './audio/recorder';
+import { Recorder, fileSlug, recordingBase, stamp } from './audio/recorder';
 import { TalkLog, exportMusicFree, planKeep } from './audio/music-free';
 import { Monitor, outputLatencyMs } from './audio/monitor';
 import { FilePlayer } from './audio/file-player';
@@ -20,7 +20,7 @@ import { SampleClock } from './audio/sample-clock';
 import { BYTES_PER_SAMPLE, interleave, interleaveStereo } from './audio/format';
 import { AirStatus, Graph, MeterSnapshot } from './dsp/graph';
 import { MeterServer } from './meters/server';
-import { ListenerFeed } from './listeners/feed';
+import { ListenerFeed, RecordingShow } from './listeners/feed';
 import { Scheduler } from './schedule';
 import { SetupSession, SetupStatus } from './setup/session';
 import { applySettings, settingsOf } from './setup/measure';
@@ -114,8 +114,9 @@ export class Pipeline {
   private ret: Monitor | null;
   private graph: Graph;
   private meters: MeterServer | null;
-  /** Listener feedback from eve for the show on air (see ListenerFeed). */
-  private listeners: ListenerFeed | null = null;
+  /** The connection to blyxa: programme, listener feedback, episode guide
+   *  (see ListenerFeed). */
+  private blyxa: ListenerFeed | null = null;
   /** "Abhören" on the technician's tablet (with the meters page only). */
   private listen: ListenHub | null = null;
   private dry: Float32Array[] = [];
@@ -257,10 +258,13 @@ export class Pipeline {
       }).autoStart;
     }
     this.meters = cfg.meters.enabled
-      ? new MeterServer(cfg.meters.port, makeLog('meters'), cfg.meters.roles, {
-          logo: cfg.meters.logo,
-          logoAlt: cfg.meters.logoAlt ?? 'studiobox',
-        })
+      ? new MeterServer(
+          cfg.meters.port,
+          makeLog('meters'),
+          cfg.meters.roles,
+          { logo: cfg.meters.logo, logoAlt: cfg.meters.logoAlt ?? 'studiobox' },
+          cfg.meters.healthPort
+        )
       : null;
     this.meters?.setMics(cfg.channels.filter((c) => c.role === 'mic').map((c) => c.label));
     if (this.meters) {
@@ -332,19 +336,20 @@ export class Pipeline {
     this.meters?.onListFiles((folder, sub) => this.fileDirs?.list(folder, sub) ?? []);
     this.meters?.onListScheduled(() => this.scheduler?.upcoming() ?? []);
     this.meters?.onResolveFile((folder, name) => this.resolveFile(folder, name));
-    // Listener feedback for the host: read-only from eve, on the page only.
+    // blyxa: the programme for every page, listener feedback and the episode
+    // guide for the host, the show a recording belongs to. Read-only.
     // Sendezeit: the plan says what is on air, not what the room is doing now.
-    if (cfg.listeners.enabled && !this.meters) {
-      log.warn('listeners.enabled needs meters.enabled (the feedback is shown on the page)');
-    } else if (cfg.listeners.enabled) {
-      this.listeners = new ListenerFeed({
-        cfg: cfg.listeners,
+    if (cfg.blyxa.enabled) {
+      const feed = new ListenerFeed({
+        cfg: cfg.blyxa,
         clock: () => Date.now() + this.airDelayMs(),
         onChange: (s) => this.meters?.broadcastListeners(s),
-        log: makeLog('listeners'),
+        onProgramme: (p) => this.meters?.broadcastProgramme(p),
+        log: makeLog('blyxa'),
       });
-      const feed = this.listeners;
+      this.blyxa = feed;
       this.meters?.onListListeners(() => feed.status());
+      this.meters?.onListProgramme(() => feed.programmeStatus());
     }
     // Filename-timestamp auto-play. The timestamps are on-air times: an entry
     // is cued a few seconds ahead and the player starts it on the sample that
@@ -711,26 +716,44 @@ export class Pipeline {
     const startMs = Date.now() - this.graphLatencyMs + this.airDelayMs();
     const date = new Date(startMs);
     const b = this.cfg.output.backup;
+    // The show it belongs to, from blyxa's plan: on now, or starting soon.
+    const show = this.blyxa?.recordingShow(startMs) ?? null;
+    const slug = show ? fileSlug(show.airing.slug || show.airing.name) : '';
+    const day = date.toISOString().slice(0, 10);
     const tags: Record<string, string> = {
-      TITLE: b.title ?? `studiobox ${stamp(startMs)}`,
-      DATE: date.toISOString().slice(0, 10),
+      TITLE: show
+        ? show.episode?.title || `${show.airing.name} ${localDay(startMs)}`
+        : (b.title ?? `studiobox ${stamp(startMs)}`),
+      ...(show ? { ALBUM: show.airing.name } : {}),
+      DATE: day,
       ORGANIZATION: b.station ?? '',
       COMMENT: `processed by studiobox ${version()}`,
+      ...(show?.airing.slug ? { BLYXA_SHOW: show.airing.slug } : {}),
+      ...(show?.episode ? { BLYXA_EPISODE: show.episode.id } : {}),
     };
-    this.recorder.start({ startMs, tags });
+    if (show) {
+      log.info(
+        `recording for "${show.airing.name}"` +
+          (show.episode ? ` – ${show.episode.title}` : '') +
+          ` (${new Date(show.airing.startMs).toLocaleTimeString()})`
+      );
+    }
+    this.recorder.start({ startMs, tags, slug });
     const layout = this.graph.tapLayout;
     if (this.multitrack && layout) {
       const source = this.cfg.output.multitrack.source;
       this.multitrack.start({
         startMs,
+        slug,
         tags: { ...tags, COMMENT: `${tags.COMMENT}; ${source} multitrack: ${layout.join(' | ')}` },
       });
-      this.writeChannelMap(startMs, layout);
+      this.writeChannelMap(startMs, layout, slug, show);
     }
     if (this.talkRecorder) {
       this.talkTags = { ...tags, TITLE: `${tags.TITLE} (ohne Musik)` };
       this.talkRecorder.start({
         startMs,
+        slug,
         tags: { ...tags, COMMENT: `${tags.COMMENT}; talk only` },
       });
       this.talkLog = new TalkLog(this.sr);
@@ -740,9 +763,14 @@ export class Pipeline {
   }
 
   /** The channel map beside the multitrack file, for whoever opens it later. */
-  private writeChannelMap(startMs: number, layout: string[]): void {
+  private writeChannelMap(
+    startMs: number,
+    layout: string[],
+    slug: string,
+    show: RecordingShow | null
+  ): void {
     const b = this.cfg.output.backup;
-    const base = `studiobox-${stamp(startMs)}`;
+    const base = recordingBase(startMs, slug);
     const mics = this.graph.micLabels.length;
     const { source, programme } = this.cfg.output.multitrack;
     const where = programme
@@ -754,6 +782,17 @@ export class Pipeline {
       sampleRate: this.sr,
       bitsPerSample: 24,
       startedAt: new Date(startMs).toISOString(),
+      // The show from blyxa's plan (null: none on or starting within 30 min).
+      programme: show
+        ? {
+            slug: show.airing.slug,
+            name: show.airing.name,
+            episodeId: show.episode?.id ?? null,
+            episodeTitle: show.episode?.title ?? null,
+            startMs: show.airing.startMs,
+            endMs: show.airing.endMs,
+          }
+        : null,
       source,
       note:
         source === 'dry'
@@ -1241,7 +1280,7 @@ export class Pipeline {
     this.scheduler?.start();
     this.autoStartStream?.();
     this.startHealthProbe();
-    this.listeners?.start();
+    this.blyxa?.start();
     if (this.graph.autoTrimEnabled) {
       this.trimTimer = setInterval(() => this.persistAutoTrims(), TRIM_SAVE_MS);
       this.trimTimer.unref?.();
@@ -1285,7 +1324,7 @@ export class Pipeline {
     if (this.trimTimer) clearInterval(this.trimTimer);
     this.loopDelay?.disable();
     this.scheduler?.stop();
-    this.listeners?.stop();
+    this.blyxa?.stop();
     this.listen?.stopAll();
     this.serve?.stopAll();
     this.meters?.stop();
@@ -1305,6 +1344,13 @@ export class Pipeline {
 
 let cachedVersion: string | null = null;
 /** studiobox's version, for the recording tags. */
+/** `YYYY-MM-DD` in the server's zone (the zone file names are read in). */
+function localDay(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 function version(): string {
   if (cachedVersion === null) {
     try {

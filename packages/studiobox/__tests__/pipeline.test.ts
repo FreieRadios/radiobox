@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { Pipeline } from '../src/pipeline';
+import { ListenerFeed } from '../src/listeners/feed';
 import { StudioboxConfig } from '../src/config/schema';
 import { SR, bypass, config, mic, rmsDb, scale, silence, tone } from '../test-support/config';
 import { mix, noise, voice } from '../test-support/voice';
@@ -28,6 +29,7 @@ interface Internals {
   multitrack: { active: boolean; once(e: 'exit', f: () => void): void } | null;
   talkRecorder: { active: boolean; once(e: 'exit', f: () => void): void } | null;
   onScheduledStart(e: { folder: number; name: string; playAtMs: number }): void;
+  blyxa: Pick<ListenerFeed, 'recordingShow'> | null;
 }
 
 let now = 0;
@@ -289,6 +291,112 @@ describe('Pipeline: recording (roadmap M1.6)', () => {
     expect(tags.DATE).toBe('2026-10-05');
     expect(tags.COMMENT).toMatch(/^processed by studiobox \d+\.\d+\.\d+$/);
     expect(tags.TITLE).toMatch(/^studiobox 20261005-1900\d\d$/);
+  }, 20000);
+});
+
+const ffprobeTags = (file: string): Record<string, string> => {
+  const res = spawnSync('ffprobe', [
+    '-v',
+    'error',
+    '-show_entries',
+    'format_tags',
+    '-of',
+    'json',
+    file,
+  ]);
+  const tags: Record<string, string> = {};
+  for (const [k, v] of Object.entries(JSON.parse(res.stdout.toString()).format.tags)) {
+    tags[k.toUpperCase()] = String(v);
+  }
+  return tags;
+};
+
+describe('Pipeline: a recording knows its show (blyxa)', () => {
+  const airing = {
+    slug: 'wochenmarkt',
+    name: 'Wochenmarkt',
+    caption: null,
+    startMs: new Date(2026, 9, 5, 19, 0, 0).getTime(),
+    endMs: new Date(2026, 9, 5, 20, 0, 0).getTime(),
+  };
+
+  const record = async (show: unknown) => {
+    const t = make({
+      output: {
+        ...config([]).output,
+        multitrack: { enabled: true, source: 'dry', programme: false },
+      },
+    });
+    const asked: number[] = [];
+    t.p.blyxa = {
+      recordingShow: (ms: number) => {
+        asked.push(ms);
+        return show as never;
+      },
+    };
+    t.p.onCommand('recording', true);
+    t.quiet(0.5);
+    const done = Promise.all([exited(t.p.recorder), exited(t.p.multitrack)]);
+    t.p.onCommand('recording', false);
+    t.quiet(1.5);
+    await done;
+    const files = fs.readdirSync(t.dir).sort();
+    return { ...t, files, asked };
+  };
+
+  it('names the files by the show and tags them with it and its episode', async () => {
+    const { dir, files, asked } = await record({
+      airing: { ...airing, isRepeat: false },
+      episode: { id: 'ep-42', title: 'Stadtbäume' },
+    });
+    // Asked for the on-air time of the first sample (now - look-ahead + D).
+    expect(
+      Math.abs(asked[0] - (new Date(2026, 9, 5, 19, 0, 0).getTime() - 1115 + 4000))
+    ).toBeLessThan(50);
+    const stereo = files.find((f) => /^studiobox-\d{8}-\d{6}-wochenmarkt\.flac$/.test(f))!;
+    expect(stereo).toBeDefined();
+    const base = stereo.replace(/\.flac$/, '');
+    expect(files).toEqual(
+      expect.arrayContaining([`${base}.multitrack.flac`, `${base}.multitrack.json`])
+    );
+    const tags = ffprobeTags(path.join(dir, stereo));
+    expect(tags).toMatchObject({
+      TITLE: 'Stadtbäume',
+      ALBUM: 'Wochenmarkt',
+      DATE: '2026-10-05',
+      ORGANIZATION: 'Radio Beispiel',
+      BLYXA_SHOW: 'wochenmarkt',
+      BLYXA_EPISODE: 'ep-42',
+    });
+    const map = JSON.parse(fs.readFileSync(path.join(dir, `${base}.multitrack.json`), 'utf8'));
+    expect(map.programme).toEqual({
+      slug: 'wochenmarkt',
+      name: 'Wochenmarkt',
+      episodeId: 'ep-42',
+      episodeTitle: 'Stadtbäume',
+      startMs: airing.startMs,
+      endMs: airing.endMs,
+    });
+    expect(map.stereo).toBe(stereo);
+  }, 20000);
+
+  it('without an episode the title is the show and the day', async () => {
+    const { dir, files } = await record({ airing: { ...airing, isRepeat: false }, episode: null });
+    const stereo = files.find((f) => /-wochenmarkt\.flac$/.test(f))!;
+    const tags = ffprobeTags(path.join(dir, stereo));
+    expect(tags.TITLE).toBe('Wochenmarkt 2026-10-05');
+    expect(tags.BLYXA_EPISODE).toBeUndefined();
+  }, 20000);
+
+  it('stays as it was without a show', async () => {
+    const { dir, files } = await record(null);
+    const stereo = files.find((f) => /^studiobox-\d{8}-\d{6}\.flac$/.test(f))!;
+    expect(stereo).toBeDefined();
+    const map = JSON.parse(
+      fs.readFileSync(path.join(dir, stereo.replace(/\.flac$/, '.multitrack.json')), 'utf8')
+    );
+    expect(map.programme).toBeNull();
+    expect(ffprobeTags(path.join(dir, stereo)).ALBUM).toBeUndefined();
   }, 20000);
 });
 

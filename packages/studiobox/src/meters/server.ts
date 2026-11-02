@@ -7,6 +7,7 @@ import { MeterSnapshot } from '../dsp/graph';
 import { FileEntry, FolderEntry } from '../audio/file-dirs';
 import { QueueItem } from '../audio/play-queue';
 import { ListenerStatus } from '../listeners/feed';
+import { ProgrammeStatus } from '../listeners/programme';
 import { ScheduleEntry } from '../schedule';
 import { RolesConfig } from '../config/schema';
 import { LOGO_TYPES } from '../config/load';
@@ -161,9 +162,13 @@ export function isPreviewable(name: string): boolean {
  *  The pending play list is pushed to every client as { type: 'queue', items }
  *  whenever it changes (and once per new connection), rather than riding along
  *  in the meter frames — it changes rarely and the frames are hot. Listener
- *  feedback from eve (released comments and the heart count of the show on
- *  air) travels the same way, as { type: 'listeners', status }, to operators
- *  only; nothing on the page writes back to eve.
+ *  feedback from blyxa (released comments and the heart count of the show on
+ *  air, plus the episode guide) travels the same way, as
+ *  { type: 'listeners', status }, to operators only; nothing on the page
+ *  writes back to blyxa. The programme (now and next, from blyxa's schedule
+ *  rules) goes to every connection, guests and spectators included, as
+ *  { type: 'programme', programme } (see `ProgrammeStatus`) — on connect and
+ *  when it changes; never when blyxa is off.
  *  The configured folders are served over HTTP at `/folders`, the listing of
  *  one folder (or a subdirectory inside it) at `/files?folder=N&path=REL`
  *  (subdirectory rows carry `dir:true`; file rows the parsed auto-play
@@ -185,6 +190,7 @@ export class MeterServer {
   private onResolve: ((folder: number, name: string) => string | null) | null = null;
   private onQueue: (() => QueueItem[]) | null = null;
   private onListeners: (() => ListenerStatus) | null = null;
+  private onProgramme: (() => ProgrammeStatus) | null = null;
   private onListenReq:
     | ((id: string, src: string, res: http.ServerResponse) => 'ok' | 'bad' | 'full')
     | null = null;
@@ -203,7 +209,10 @@ export class MeterServer {
     private port: number,
     private log: Log,
     roles: RolesConfig = { enabled: false, tokens: {} },
-    private brand: Brand = { logoAlt: 'studiobox' }
+    private brand: Brand = { logoAlt: 'studiobox' },
+    /** The port of the box's health page (`station/bin/health.js`), linked
+     *  from the menu; none = no link. */
+    private healthPort?: number
   ) {
     this.roles = new Roles(roles);
     this.server = http.createServer((req, res) => {
@@ -268,6 +277,10 @@ export class MeterServer {
       }
       if (this.onListeners && isOperator(role)) {
         ws.send(JSON.stringify({ type: 'listeners', status: this.onListeners() }));
+      }
+      // Public information: every view shows what is on.
+      if (this.onProgramme) {
+        ws.send(JSON.stringify({ type: 'programme', programme: this.onProgramme() }));
       }
       ws.on('message', (raw) => {
         let cmd: MeterCommand;
@@ -449,7 +462,11 @@ export class MeterServer {
       return;
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-    res.end(PAGE.replace('__SERVER_TZ__', SERVER_TZ).replace('__BRAND__', brandHtml(this.brand)));
+    res.end(
+      PAGE.replace('__SERVER_TZ__', SERVER_TZ)
+        .replace('__BRAND__', brandHtml(this.brand))
+        .replace('__HEALTH_PORT__', String(this.healthPort ?? ''))
+    );
   }
 
   /** `/logo`: the configured image, or 404. */
@@ -548,6 +565,19 @@ export class MeterServer {
     for (const client of this.wss.clients) {
       if (client.readyState !== WebSocket.OPEN) continue;
       if (isOperator(this.roleOfWs.get(client) ?? 'spectator')) client.send(msg);
+    }
+  }
+
+  /** Register the provider for the programme (sent on connect). */
+  onListProgramme(fn: () => ProgrammeStatus): void {
+    this.onProgramme = fn;
+  }
+
+  /** Push the programme to every connected page, whatever its role. */
+  broadcastProgramme(programme: ProgrammeStatus): void {
+    const msg = JSON.stringify({ type: 'programme', programme });
+    for (const client of this.wss.clients) {
+      if (client.readyState === WebSocket.OPEN) client.send(msg);
     }
   }
 
@@ -780,6 +810,9 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  .menu button,.menu .menulink{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:0 12px;
   border:0;border-radius:8px;background:transparent;color:var(--text);font:inherit;font-weight:600;text-align:left;text-decoration:none}
  .menu button:hover,.menu .menulink:hover{background:var(--raised)}
+ /* The icon column: emoji differ in width, so each sits centred in a box of
+    its own and the words start on one line. */
+ .menu .mi{flex:0 0 1.5em;text-align:center;font-size:1.15em;line-height:1}
  .menu button:disabled{color:var(--muted);background:transparent}
  /* Switch state: the dot on the right, after the words. (::before is the
     press-and-hold fill.) */
@@ -817,6 +850,14 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
     runs: who is up and what to read. */
  .banner{flex:0 0 auto;margin:16px max(24px,env(safe-area-inset-right)) 0 max(24px,env(safe-area-inset-left));
   padding:12px 16px;border-radius:12px;background:var(--surface);box-shadow:inset 0 0 0 2px var(--accent);font-size:1.125rem}
+ /* Programme: the show on air and the next one, from blyxa's plan, for host
+    and technician. One calm line under the header, absent without blyxa; no
+    live region (its countdown would chatter in a screen reader). */
+ .progline{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;
+  margin:12px max(24px,env(safe-area-inset-right)) 0 max(24px,env(safe-area-inset-left));font-size:1rem}
+ .progline .pnow{font-weight:600;overflow-wrap:anywhere}
+ .progline .pleft,.progline .pnext{color:var(--muted)}
+ .progline .pnote{color:var(--warn);font-weight:600}
  /* ---- main: metering left (mixer mode only), playout right --------------- */
  .content{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:16px;overflow-y:auto;
   padding:16px max(24px,env(safe-area-inset-right)) 16px max(24px,env(safe-area-inset-left))}
@@ -1087,7 +1128,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  .help .note{color:var(--muted)}
  body.playout .liveonly{display:none}
  body:not(.listeners) .lisonly{display:none}
- /* Hörer:innen: released listener comments and a heart count from eve. Quiet
+ /* Hörer:innen: released listener comments and a heart count from blyxa. Quiet
     by design — the host decides when to look: folded by default, no motion,
     no sound, the hearts a number and never a feed. */
  .lis{flex:0 0 auto;gap:8px}
@@ -1105,7 +1146,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  .lislist li{display:flex;gap:12px;padding:8px 12px;border-radius:8px;background:var(--raised)}
  .lislist li.none{background:transparent;color:var(--muted);padding:4px 0}
  .lislist .lt{flex:0 0 auto;color:var(--muted);font-size:.875rem;line-height:1.5}
- /* Sendung: the episode on air and its conversation guide from eve, for the
+ /* Sendung: the episode on air and its conversation guide from blyxa, for the
     host. Read-only. The topics' cues in order are the planned path and stay in
     view; the scripts and the notes fold out. */
  .guide{flex:0 0 auto;gap:8px}
@@ -1232,17 +1273,18 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
      <button id="endShow" class="hold techonly" style="display:none">Sendung beenden</button>
     </div>
     <div class="mgrp">
-     <button id="schedBtn">⏰ Geplante Sendungen</button>
-     <button id="connBtn" class="techonly">📱 Geräte verbinden</button>
-     <a id="setBtn" class="menulink techonly liveonly" href="/einstellungen">⚙ Einstellungen</a>
-     <a id="mesBtn" class="menulink techonly liveonly" href="/einmessen">🎤 Einmessen</a>
+     <button id="schedBtn"><span class="mi" aria-hidden="true">⏰</span>Geplante Sendungen</button>
+     <button id="connBtn" class="techonly"><span class="mi" aria-hidden="true">📱</span>Geräte verbinden</button>
+     <a id="setBtn" class="menulink techonly liveonly" href="/einstellungen"><span class="mi" aria-hidden="true">⚙&#xFE0F;</span>Einstellungen</a>
+     <a id="mesBtn" class="menulink techonly liveonly" href="/einmessen"><span class="mi" aria-hidden="true">🎤</span>Einmessen</a>
     </div>
     <div class="mgrp viewgrp" role="group" aria-labelledby="mhView">
      <div class="mh" id="mhView">Ansicht</div>
-     <a id="vTech" class="menulink" href="/tech">🎛 Pult (Technik)</a>
-     <a id="vHost" class="menulink" href="/host">🎙 Pult (Moderation)</a>
-     <a id="vGuest" class="menulink" href="/guest">🪑 Gäste</a>
-     <a id="vSpec" class="menulink" href="/spectator">👁 Zuschauer</a>
+     <a id="vTech" class="menulink" href="/tech"><span class="mi" aria-hidden="true">🎛&#xFE0F;</span>Pult (Technik)</a>
+     <a id="vHost" class="menulink" href="/host"><span class="mi" aria-hidden="true">🎙&#xFE0F;</span>Pult (Moderation)</a>
+     <a id="vGuest" class="menulink" href="/guest"><span class="mi" aria-hidden="true">🪑</span>Gäste</a>
+     <a id="vSpec" class="menulink" href="/spectator"><span class="mi" aria-hidden="true">👁&#xFE0F;</span>Zuschauer</a>
+     <a id="vHealth" class="menulink" href="#" target="_blank" rel="noopener" style="display:none"><span class="mi" aria-hidden="true">🩺</span>Zustand der Box</a>
     </div>
    </div>
   </div>
@@ -1250,6 +1292,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  </div>
 </header>
 <div id="setupLine" class="banner" role="status" style="display:none"></div>
+<div id="prog" class="progline" style="display:none"><span id="progNow" class="pnow"></span><span id="progLeft" class="pleft"></span><span id="progNext" class="pnext"></span><span id="progNote" class="pnote"></span></div>
 <div id="say" class="sr" role="status"></div>
 <main class="content">
 <div class="metering" id="metering">
@@ -1431,23 +1474,37 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
    </ul>
 
    <div class="lisonly">
+    <h4>Sendeplan</h4>
+    <p>Unter der Kopfzeile steht, was laut Sendeplan gerade läuft und was
+    danach kommt: „Jetzt: … bis 16:00“ mit der verbleibenden Zeit, „Danach: …
+    ab 16:00“. <b>Wdh.</b> heißt: eine Wiederholung, niemand am Mikrofon. Die
+    Zeiten sind Sendezeit, wie die Uhr oben rechts. Den Sendeplan pflegt die
+    Redaktion in blyxa; Änderungen erscheinen nach einigen Minuten von
+    selbst. Die Gäste- und die Zuschauer-Ansicht zeigen dasselbe.</p>
+    <ul>
+     <li>Eine Aufnahme, die während einer Sendung oder bis zu 30 Minuten vor
+     ihrem Beginn startet, gehört zu dieser Sendung: Dateiname und Titel
+     tragen ihren Namen (und den Titel der Ausgabe, wenn es einen gibt).</li>
+     <li class="note">„Sendeplan nicht erreichbar“: gezeigt wird, was der
+     zuletzt gelesene Plan sagt.</li>
+    </ul>
     <h4>Sendung</h4>
     <p>Oben rechts steht, welche Sendung laut Sendeplan gerade läuft. Ist die
-    Ausgabe in eve vorbereitet, steht darunter ihr Ablauf:</p>
+    Ausgabe in blyxa vorbereitet, steht darunter ihr Ablauf:</p>
     <ul>
      <li><b>Anmoderation</b> und <b>Abmoderation</b> zum Ablesen – zum
      Aufklappen antippen.</li>
      <li><b>Themen</b> in der geplanten Reihenfolge, jeweils mit einer Zeile zum
      Überleiten; die Notizen klappen auf.</li>
      <li><b>Pflichtfragen</b> – die Fragen, die auf jeden Fall gestellt werden.
-     Ein <span class="k">✓</span> heißt: in eve als gestellt markiert.</li>
-     <li>Geändert wird der Ablauf in eve, nicht hier; Änderungen erscheinen
+     Ein <span class="k">✓</span> heißt: in blyxa als gestellt markiert.</li>
+     <li>Geändert wird der Ablauf in blyxa, nicht hier; Änderungen erscheinen
      nach einigen Sekunden von selbst.</li>
     </ul>
     <h4>Hörer:innen</h4>
     <p>Hörer:innen können der laufenden Sendung auf der Website einen Kommentar
     oder ein Herz schicken. Hier erscheinen nur <b>freigegebene</b> Kommentare
-    — freigegeben wird in eve, von jemandem, der nicht am Mikrofon sitzt.
+    — freigegeben wird in blyxa, von jemandem, der nicht am Mikrofon sitzt.
     Die Herzen sind nur eine Zahl.</p>
     <ul>
      <li>Der Kasten ist zugeklappt, bis du ihn öffnest; <span class="k">neu</span>
@@ -1456,7 +1513,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
      <li>Welche Sendung gerade läuft, weiß studiobox aus dem Sendeplan und der
      Uhr. Mit jeder Sendung beginnt der Kasten leer.</li>
      <li>Von hier aus lässt sich nichts freigeben, löschen oder beantworten.</li>
-     <li class="note">„eve nicht erreichbar“: gezeigt wird der letzte Stand;
+     <li class="note">„blyxa nicht erreichbar“: gezeigt wird der letzte Stand;
      neue Kommentare kommen an, sobald die Verbindung wieder steht.</li>
     </ul>
    </div>
@@ -1559,7 +1616,9 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
      <li class="techonly"><span class="k">⋮ → Ansicht</span> schaltet dieses Gerät
      zwischen Pult (Technik), Pult (Moderation), Gäste und Zuschauer um — für alle,
      die beides machen. Es bleibt der Technik-Zugang: von jeder Ansicht führt
-     <span class="k">← Zum Pult</span> zurück.</li>
+     <span class="k">← Zum Pult</span> zurück. <span class="k">Zustand der Box</span>
+     öffnet in einem neuen Tab die Seite, die auch der Bildschirm der Box zeigt:
+     Aufnahme, Stream, WLAN, Soundkarten, Temperatur, Speicherplatz.</li>
      <li><span class="k">Bett aus</span> / <span class="k">Bett läuft</span>
      (unten): ein Musikbett, das in Schleife läuft und unter Sprache leiser
      wird — auch als Notnagel, wenn nichts anderes bereit ist. Im Bett-Ordner
@@ -1659,6 +1718,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
   <div id="tiles" class="tiles"></div>
  </div>
 </div>
+<script src="meter.js"></script>
 <script>
  // Numbers the German way: decimal comma and a real minus sign. A value that
  // rounds to zero loses its sign ("−0,0" reads like a glitch).
@@ -2272,6 +2332,10 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
  [['vTech','/tech'],['vHost','/host'],['vGuest','/guest'],['vSpec','/spectator']].forEach(([id,v])=>{
   const a=$(id);a.href=v+(location.search||'');
   if(v===(location.pathname==='/host'?'/host':'/tech'))a.setAttribute('aria-current','page');});
+ // The box's health page (the kiosk screen), its own service on its own
+ // port: on the host this page came from, in a tab of its own.
+ const healthPort=Number('__HEALTH_PORT__')||0;
+ if(healthPort){const a=$('vHealth');a.href=location.protocol+'//'+location.hostname+':'+healthPort+'/';show(a,true);}
  const put=(el,t)=>{if(el.textContent!==t)el.textContent=t;};
  function setSetup(s){
   const st=s.setup;
@@ -2297,8 +2361,10 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   ws.onmessage=e=>{const s=JSON.parse(e.data);
    // The pending play list is pushed separately (on change / on connect).
    if(s.type==='queue'){qItems=s.items||[];renderQueue();return;}
-   // Listener feedback from eve, pushed on change (operators only).
+   // Listener feedback from blyxa, pushed on change (operators only).
    if(s.type==='listeners'){setListeners(s.status||null);return;}
+   // The programme (now and next) from blyxa, pushed on change.
+   if(s.type==='programme'){setProgramme(s.programme||null);return;}
    // First message of a connection: the role its token stands for.
    if(s.type==='hello'){setRole(s.role);return;}
    if(typeof s.serverNowMs==='number')clockSkew=s.serverNowMs-Date.now();
@@ -2429,11 +2495,11 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
  document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;
   welcome.style.display='none';modal.style.display='none';menu.style.display='none';
   help.style.display='none';connBox.style.display='none';});
- // ---- Hörer:innen / listener feedback from eve ------------------------------
+ // ---- Hörer:innen / listener feedback from blyxa ----------------------------
  // Released comments and the heart count of the show on air. The host decides
  // when to look: the panel is folded unless opened (remembered per browser),
  // and folded it only says how many are new since it was last open. Nothing
- // moves, nothing sounds, and nothing here writes back to eve.
+ // moves, nothing sounds, and nothing here writes back to blyxa.
  const lis={box:$('lisbox'),title:$('lisTitle'),show:$('lisShow'),sum:$('lisSum'),
   hearts:$('lisHearts'),state:$('lisState'),list:$('lisList')};
  const store=(()=>{try{return window.localStorage||null;}catch(e){return null;}})();
@@ -2502,6 +2568,21 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   if(!abhId)abhStart();
   if(abh.box.scrollIntoView)abh.box.scrollIntoView({block:'nearest'});}
  const hmFmt=mkFmt({hour:'2-digit',minute:'2-digit',hour12:false});
+ // ---- Programm / the show on air and the next one, from blyxa -------------
+ // Computed on the box from the station's plan against Sendezeit; the page
+ // only words it (meter.js, shared with the guest and spectator views) and
+ // counts down to the end of the show on air, once a second.
+ const wdFmt=mkFmt({weekday:'short'});
+ const prog={box:$('prog'),now:$('progNow'),left:$('progLeft'),next:$('progNext'),note:$('progNote')};
+ let progStatus=null;
+ function setProgramme(p){progStatus=p;renderProg();}
+ function renderProg(){
+  const v=SB.programme(progStatus,airNow(),ms=>hmFmt.format(ms),ms=>wdFmt.format(ms));
+  show(prog.box,!!v);if(!v)return;
+  put(prog.now,v.now+(v.episode?' · „'+v.episode+'“':''));
+  put(prog.left,v.left);put(prog.next,v.next);put(prog.note,v.note);
+  show(prog.left,!!v.left);show(prog.next,!!v.next);show(prog.note,!!v.note);}
+ setInterval(renderProg,1000);
  let lisStatus=null,lisOpen=sget('sb.lisOpen')==='1';
  let lisSeen=new Set((()=>{try{return JSON.parse(sget('sb.lisSeen')||'[]');}catch(e){return [];}})());
  function setListeners(st){lisStatus=st;
@@ -2512,11 +2593,11 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   put(lis.show,sh?sh.name:'');
   lis.hearts.textContent=sh?'♥ '+(st.hearts||0):'';
   lis.hearts.setAttribute('aria-label',(st.hearts||0)+' Herzen');
-  // An empty list must never look like quiet listeners when eve is away.
+  // An empty list must never look like quiet listeners when blyxa is away.
   const old=st.updatedMs?' – Stand '+hmFmt.format(st.updatedMs):'';
-  const words=st.state==='denied'?'Anmeldung bei eve abgelehnt – bitte die Technik fragen'
-   :st.state==='offline'?'eve nicht erreichbar'+old
-   :st.state==='connecting'?'Verbinde mit eve …'
+  const words=st.state==='denied'?'Anmeldung bei blyxa abgelehnt – bitte die Technik fragen'
+   :st.state==='offline'?'blyxa nicht erreichbar'+old
+   :st.state==='connecting'?'Verbinde mit blyxa …'
    :!sh?'Laut Sendeplan läuft gerade keine Sendung':'';
   put(lis.state,words);show(lis.state,!!words);
   lis.state.classList.toggle('warn',st.state==='denied'||st.state==='offline');
@@ -2533,12 +2614,12 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
    li.innerHTML='<span class="lt">'+(c.receivedAtMs?hmFmt.format(c.receivedAtMs):'')+'</span><span class="ltx">'+esc(c.text)+'</span>';
    lis.list.appendChild(li);});}
  lis.title.onclick=()=>{lisOpen=!lisOpen;sset('sb.lisOpen',lisOpen?'1':'0');renderListeners();};
- // ---- Sendung / the episode on air and its guide from eve ------------------
+ // ---- Sendung / the episode on air and its guide from blyxa ----------------
  // For the host: the show and its slot and, when the episode is prepared in
- // eve, the opening and closing to read out, the topics in their planned order
+ // blyxa, the opening and closing to read out, the topics in their planned order
  // (a cue line readable mid-sentence; the notes fold out) and the questions
  // that get asked whatever happens. Read-only. The sections are rebuilt only
- // when eve's guide changes, and an open one stays open.
+ // when blyxa's guide changes, and an open one stays open.
  const gd={box:$('guidebox'),title:$('gdTitle'),show:$('gdShow'),state:$('gdState'),
   body:$('gdBody'),ep:$('gdEp'),parts:$('gdParts')};
  let gdOpen=sget('sb.gdOpen')!=='0',gdKey='';
@@ -2546,9 +2627,9 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   show(gd.box,!!sh);if(!sh)return;
   put(gd.show,sh.name+(sh.startMs&&sh.endMs?' · '+hmFmt.format(sh.startMs)+'–'+hmFmt.format(sh.endMs):''));
   const ep=st.episode||null,g=st.guide;
-  const words=g==='pending'?'Lade den Ablauf aus eve …'
-   :g==='none'?'Für diese Sendung ist in eve kein Ablauf vorbereitet'
-   :g==='unavailable'?(ep?'Stand von vorhin – eve liefert den Ablauf gerade nicht':'Der Ablauf aus eve ist nicht abrufbar'):'';
+  const words=g==='pending'?'Lade den Ablauf aus blyxa …'
+   :g==='none'?'Für diese Sendung ist in blyxa kein Ablauf vorbereitet'
+   :g==='unavailable'?(ep?'Stand von vorhin – blyxa liefert den Ablauf gerade nicht':'Der Ablauf aus blyxa ist nicht abrufbar'):'';
   put(gd.state,words);show(gd.state,!!words);
   gd.state.classList.toggle('warn',g==='unavailable');
   gd.title.setAttribute('aria-expanded',gdOpen?'true':'false');

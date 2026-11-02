@@ -99,6 +99,43 @@ const schema = new BroadcastSchema({
 console.log(schema.getBroadcasts());
 ```
 
+### Programme from blyxa instead of the sheet
+
+`BroadcastSchema` is one `BroadcastSource`; `BroadcastSourceBlyxa`
+(`src/classes/broadcast-source-blyxa.ts`) is the other. It signs in to the
+station's blyxa with a read-only device account and reads two exports of the
+programme app (`BLYXA_APP`, at Radio Z `radioz-programm`) — `schedule-rules`
+(one row per slot: weekday, start hour, duration, weeks of the month, months,
+repeat offset, overrides, no-merge) and `sendungen?status=aktiv` (genres,
+homepage flag, upload-as-draft) — into the same `Broadcast[]` the sheet
+gives, so `BroadcastSchedule` and everything behind it stay as they are. The
+client and the rule reader come from the shared workspace package
+`@freieradios/programme` (`packages/programme`), whose expansion studiobox
+uses for "now and next"; `__tests__/programme-parity.test.ts` pins that both
+give the same airings. The last answer is cached in
+`BLYXA_SCHEDULE_CACHE_FILE`, so a start without blyxa still has a programme.
+
+```bash
+SCHEDULE_SOURCE="blyxa"                       # xlsx (default) | blyxa
+BLYXA_URL="http://localhost:3000"
+BLYXA_USERNAME="studiobox"
+BLYXA_PASSWORD="…"
+BLYXA_APP="radioz-programm"                   # required, no default
+BLYXA_SCHEDULE_CACHE_FILE="schema/blyxa-schedule.json"
+```
+
+`SCHEDULE_SOURCE=xlsx|blyxa` in `.env` picks the source for the autopilot
+(`xlsx` is the default and the way back). Before switching, compare the two:
+
+```bash
+yarn schedule:parity --weeks=8 --out=parity.md
+```
+
+expands both over the coming weeks and reports every slot that differs
+(who airs when, repeats, several matches) apart from differences in the
+texts a show carries (caption, genre tags, draft marker). Switch at zero
+schedule differences.
+
 ## BroadcastSchedule
 
 Take your `BroadcastSchema` and pass it to a `BroadcastSchedule` instance. It will return an object consisting of timeslots with one matching broadcasting per slot.

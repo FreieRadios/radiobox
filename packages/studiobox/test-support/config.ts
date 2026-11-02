@@ -84,7 +84,7 @@ export function config(
       return: { enabled: false, backend: 'alsa', device: '' },
     },
     meters: { enabled: false, port: 0, fps: 20, roles: { enabled: false, tokens: {} } },
-    listeners: {
+    blyxa: {
       enabled: false,
       url: '',
       app: 'station',

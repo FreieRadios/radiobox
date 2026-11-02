@@ -1,13 +1,13 @@
 import { markdownToHtml } from './markdown';
 
 /**
- * The episode on air and its conversation guide, from eve.
+ * The episode on air and its conversation guide, from blyxa.
  *
- * eve serves the episodes of every show from yesterday to tomorrow
+ * blyxa serves the episodes of every show from yesterday to tomorrow
  * (`/exports/<app>/episodes`), each with the show's slug and its air date;
  * studiobox keeps the one that belongs to the slot it has on air. Its topics
  * and must-ask questions come from two more exports keyed by the episode's id.
- * The scripts and notes are markdown in eve and leave here as sanitized HTML.
+ * The scripts and notes are markdown in blyxa and leave here as sanitized HTML.
  */
 
 export interface GuideTopic {
@@ -28,9 +28,9 @@ export interface GuideQuestion {
 export interface EpisodeGuide {
   id: string;
   title: string;
-  /** When eve says it airs, ms. */
+  /** When blyxa says it airs, ms. */
   airMs: number | null;
-  /** eve's editorial state (`entwurf`, `freigegeben`, `gesendet`). */
+  /** blyxa's editorial state (`entwurf`, `freigegeben`, `gesendet`). */
   status: string;
   /** Anmoderation / Abmoderation, as HTML. */
   opening: string;
@@ -98,7 +98,7 @@ const sameDay = (a: number, b: number): boolean => {
  * is often just a day). Reruns are skipped — nobody hosts them. Several
  * candidates: the one nearest the slot's start. Without a slot (a show pinned
  * for a rehearsal) today's episode, else the one nearest `nowMs` within the
- * window eve served.
+ * window blyxa served.
  */
 export function pickEpisode(
   rows: EpisodeRow[],

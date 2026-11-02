@@ -2,11 +2,17 @@ import 'dotenv/config';
 
 import BroadcastSchema from './classes/broadcast-schema';
 import BroadcastSchedule from './classes/broadcast-schedule';
+import BroadcastSourceBlyxa from './classes/broadcast-source-blyxa';
 import ScheduleExport from './classes/schedule-export';
 import BroadcastRecorder from './classes/broadcast-recorder';
 import ApiConnectorNextcloud from './classes/api-connector-nextcloud';
 import ApiConnectorWelocal from './classes/api-connector-welocal';
-import { BroadcastRecorderProps, DateTimeInput, ScheduleExportProps } from './types/types';
+import {
+  BroadcastRecorderProps,
+  BroadcastSource,
+  DateTimeInput,
+  ScheduleExportProps,
+} from './types/types';
 import { getPath } from './helper/files';
 import { DateTime } from 'luxon';
 import { Client } from 'node-osc';
@@ -40,8 +46,51 @@ export const getSchema = () => {
   });
 };
 
+export type ScheduleSourceKind = 'xlsx' | 'blyxa';
+
+/*
+ * SCHEDULE_SOURCE decides where the programme comes from: the xlsx sheet
+ * (the default and the way back) or blyxa's schedule-rules export.
+ */
+export const scheduleSource = (): ScheduleSourceKind => {
+  const value = (process.env.SCHEDULE_SOURCE || 'xlsx').trim().toLowerCase();
+  if (value !== 'xlsx' && value !== 'blyxa') {
+    throw new Error(`SCHEDULE_SOURCE must be "xlsx" or "blyxa", not "${value}"`);
+  }
+  return value;
+};
+
+/*
+ * The blyxa source from BLYXA_* in .env. The app has no default: which app
+ * holds the station's programme is the station's setting.
+ */
+export const getBlyxaSource = () => {
+  const missing = ['BLYXA_URL', 'BLYXA_USERNAME', 'BLYXA_APP'].filter(
+    (name) => !process.env[name]?.trim()
+  );
+  if (missing.length) {
+    throw new Error(`[blyxa] reading the programme from blyxa needs ${missing.join(', ')} in .env`);
+  }
+  return new BroadcastSourceBlyxa({
+    baseUrl: process.env.BLYXA_URL,
+    username: process.env.BLYXA_USERNAME,
+    password: process.env.BLYXA_PASSWORD,
+    app: process.env.BLYXA_APP.trim(),
+    stationName: process.env.STATION_NAME,
+    cacheFile: getPath(process.env.BLYXA_SCHEDULE_CACHE_FILE || 'schema/blyxa-schedule.json'),
+  });
+};
+
+// The programme source SCHEDULE_SOURCE names, ready to use (blyxa is read here).
+export const getSource = async (): Promise<BroadcastSource> => {
+  if (scheduleSource() === 'blyxa') {
+    return getBlyxaSource().load();
+  }
+  return getSchema();
+};
+
 export const getSchedule = (
-  schema: BroadcastSchema,
+  schema: BroadcastSource,
   dateStart: DateTimeInput,
   dateEnd: DateTimeInput
 ) => {
@@ -128,7 +177,7 @@ export const fetchSchemaFromNextcloud = async () => {
     });
 };
 
-export const putSchemaToFTP = (schema: BroadcastSchema, now: DateTime, week: number) => {
+export const putSchemaToFTP = (schema: BroadcastSource, now: DateTime, week: number) => {
   const startDay = week * 7;
   const endDay = startDay + 7;
   const schedule = getSchedule(
@@ -146,7 +195,7 @@ export const putSchemaToFTP = (schema: BroadcastSchema, now: DateTime, week: num
 
 // Create a m3u file with repeat mp3 files for today
 export const writeRepeatsPlaylist = (
-  schema: BroadcastSchema,
+  schema: BroadcastSource,
   now: DateTime,
   days: number,
   fileExt?: string
@@ -169,7 +218,7 @@ export const writeRepeatsPlaylist = (
  * Use current broadcast name and caption and sends an ocs request
  * to liquidsoap
  */
-export const updateStreamMeta = (schema: BroadcastSchema, interval: number, dateEnd: DateTime) => {
+export const updateStreamMeta = (schema: BroadcastSource, interval: number, dateEnd: DateTime) => {
   const client = new Client('liquidsoap', 44444);
 
   let count = -1;

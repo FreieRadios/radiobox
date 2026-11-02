@@ -7,7 +7,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from postprod import fillers, music, transcript  # noqa: E402
+from postprod import fillers, music, recording, transcript  # noqa: E402
 from postprod.timeline import Piece, Segment, Timeline, split_segment  # noqa: E402
 
 
@@ -144,6 +144,39 @@ class TranscriptTests(unittest.TestCase):
         cues = transcript.split_cue(0.0, 10.0, " ".join(["wort"] * 40))
         self.assertEqual(len(cues), 3)
         self.assertAlmostEqual(cues[-1][1], 10.0)
+
+
+class RecordingTests(unittest.TestCase):
+    def _write(self, d, base, meta):
+        import json
+
+        open(os.path.join(d, base + ".multitrack.flac"), "wb").close()
+        p = os.path.join(d, base + ".multitrack.json")
+        with open(p, "w") as f:
+            json.dump(dict({"file": base + ".multitrack.flac", "sampleRate": 48000, "channels": [
+                {"channel": 1, "name": "Host", "label": "Host", "kind": "mic"}]}, **meta), f)
+        return p
+
+    def test_show_from_blyxa(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            prog = {"slug": "wochenmarkt", "name": "Wochenmarkt", "episodeId": "e1", "episodeTitle": "Stadtbäume",
+                    "startMs": 0, "endMs": 1}
+            rec = recording.load(self._write(d, "studiobox-20261005-185500-wochenmarkt", {"programme": prog}))
+            self.assertEqual(rec.base, "studiobox-20261005-185500-wochenmarkt")
+            self.assertEqual(rec.date, "2026-10-05")
+            self.assertEqual(rec.show, "Wochenmarkt")
+            self.assertEqual(rec.episode_title, "Stadtbäume")
+
+    def test_without_a_show(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            rec = recording.load(self._write(d, "studiobox-20261005-185500", {"programme": None}))
+            self.assertEqual(rec.date, "2026-10-05")
+            self.assertIsNone(rec.show)
+            self.assertIsNone(rec.episode_title)
 
 
 if __name__ == "__main__":

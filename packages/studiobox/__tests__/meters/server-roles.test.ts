@@ -2,6 +2,7 @@ import { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { MeterCommand, MeterServer } from '../../src/meters/server';
 import { ListenerStatus } from '../../src/listeners/feed';
+import { ProgrammeStatus } from '../../src/listeners/programme';
 
 const makeLog = () => ({ info: () => {}, warn: () => {}, error: () => {} });
 
@@ -123,6 +124,47 @@ describe('MeterServer role enforcement', () => {
     expect(guest.types).toEqual(['hello']);
     expect(spectator.types).toEqual(['hello']);
     [host, guest, spectator].forEach((c) => c.ws.close());
+  });
+
+  it('the programme reaches every connection, on connect and on change; none without blyxa', async () => {
+    const programme: ProgrammeStatus = {
+      state: 'ok',
+      now: { slug: 'x', name: 'X', caption: null, startMs: 0, endMs: 3_600_000, repeat: false },
+      next: null,
+      episodeTitle: null,
+      rulesAt: 1,
+    };
+    server = new MeterServer(0, makeLog(), {
+      enabled: true,
+      tokens: { tech: 'T', host: 'H', guest: 'G' },
+    });
+    server.start();
+    const http = (server as unknown as { server: import('node:http').Server }).server;
+    await new Promise<void>((r) => (http.listening ? r() : http.once('listening', () => r())));
+    port = (http.address() as AddressInfo).port;
+    const open = (query: string) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/${query}`);
+      const msgs: Array<{ type: string; programme?: ProgrammeStatus }> = [];
+      ws.on('message', (raw) => msgs.push(JSON.parse(raw.toString())));
+      return new Promise<{ ws: WebSocket; msgs: typeof msgs }>((r) =>
+        ws.once('open', () => r({ ws, msgs }))
+      );
+    };
+    // Without a provider (blyxa off) nobody hears of a programme.
+    const before = await open('');
+    await settle();
+    expect(before.msgs.map((m) => m.type)).toEqual(['hello']);
+    before.ws.close();
+    server.onListProgramme(() => programme);
+    const all = await Promise.all(['tech?k=T', 'host?k=H', 'guest?k=G', ''].map(open));
+    await settle();
+    server.broadcastProgramme({ ...programme, next: programme.now });
+    await settle();
+    for (const c of all) {
+      const progs = c.msgs.filter((m) => m.type === 'programme');
+      expect(progs.map((m) => m.programme?.next?.slug ?? null)).toEqual([null, 'x']);
+      c.ws.close();
+    }
   });
 
   it('with roles disabled every connection may send commands (playout box)', async () => {

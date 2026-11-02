@@ -201,6 +201,76 @@
     }
   }
 
+  // Short weekday in the server's zone ("Do."), for a time on another day.
+  function weekdayFormat(tz) {
+    var o = { weekday: 'short' };
+    try {
+      return new Intl.DateTimeFormat('de-DE', Object.assign({ timeZone: tz }, o));
+    } catch (e) {
+      return new Intl.DateTimeFormat('de-DE', o);
+    }
+  }
+
+  // ---- programme ----------------------------------------------------------
+
+  // How long the airing on now still runs, in words that change calmly:
+  // hours and minutes, whole minutes, and seconds only in the last minute.
+  function leftWords(ms) {
+    if (!(ms > 0)) return '';
+    if (ms < 60000) return 'noch ' + Math.ceil(ms / 1000) + ' s';
+    var min = Math.ceil(ms / 60000);
+    if (min < 60) return 'noch ' + min + ' min';
+    return 'noch ' + Math.floor(min / 60) + ' h ' + (min % 60) + ' min';
+  }
+
+  // What a view says about the station's programme (blyxa's plan, pushed as
+  // { type: 'programme', programme }); null where the box has no blyxa.
+  // `nowMs` is the view's clock — Sendezeit on the desk and the guest view,
+  // the plain clock on the spectator view — and `hm(ms)` / `day(ms)` format a
+  // time and a day in the server's zone. A status a few seconds ahead of the
+  // view's clock (the spectator listens one air delay behind) says nothing
+  // about what is on yet, only what comes.
+  function programme(p, nowMs, hm, day) {
+    if (!p) return null;
+    var on = function (a) {
+      return a && a.startMs <= nowMs && nowMs < a.endMs;
+    };
+    var cur = on(p.now) ? p.now : on(p.next) ? p.next : null;
+    var coming =
+      [p.now, p.next].filter(function (a) {
+        return a && a !== cur && a.startMs > nowMs;
+      })[0] || null;
+    var rep = function (a) {
+      return a.repeat ? ' (Wdh.)' : '';
+    };
+    var when = function (ms) {
+      var d = day && day(ms) !== day(nowMs) ? day(ms) + ' ' : '';
+      return d + hm(ms);
+    };
+    var nowLine;
+    if (cur) nowLine = 'Jetzt: ' + cur.name + rep(cur) + ' bis ' + hm(cur.endMs);
+    else if (p.state === 'pending') nowLine = 'Sendeplan wird geladen …';
+    else if (p.now && p.now.startMs > nowMs) nowLine = '';
+    else nowLine = 'Kein Sendeplatz';
+    var note =
+      p.state === 'denied'
+        ? 'Sendeplan: Anmeldung abgelehnt'
+        : p.state === 'offline'
+          ? 'Sendeplan nicht erreichbar' + (p.rulesAt ? ' – Stand ' + hm(p.rulesAt) : '')
+          : '';
+    return {
+      // The name alone, for a view that shows it large.
+      name: cur ? cur.name + rep(cur) : null,
+      now: nowLine,
+      episode: cur && cur === p.now && !cur.repeat && p.episodeTitle ? p.episodeTitle : '',
+      until: cur ? 'bis ' + hm(cur.endMs) : '',
+      left: cur ? leftWords(cur.endMs - nowMs) : '',
+      next: coming ? 'Danach: ' + coming.name + rep(coming) + ' ab ' + when(coming.startMs) : '',
+      note: note,
+      warn: !!note,
+    };
+  }
+
   // ---- spectator view -----------------------------------------------------
 
   // The last minute or so of snapshots. The snapshot is in room time; the
@@ -243,7 +313,8 @@
   // ---- connection ---------------------------------------------------------
 
   // Opens the WebSocket (with the page's ?k= token) and keeps it open.
-  // h.onState('wait' | 'ok' | 'lost'), h.onHello({role, tz}), h.onSnapshot(s).
+  // h.onState('wait' | 'ok' | 'lost'), h.onHello({role, tz}), h.onSnapshot(s),
+  // h.onProgramme(programme) (only from a box with blyxa).
   function connect(h) {
     function open() {
       var ws = new WebSocket(
@@ -259,6 +330,8 @@
         var s = JSON.parse(e.data);
         if (s.type === 'hello') {
           if (h.onHello) h.onHello(s);
+        } else if (s.type === 'programme') {
+          if (h.onProgramme) h.onProgramme(s.programme || null);
         } else if (!s.type) {
           h.onSnapshot(s);
         }
@@ -301,6 +374,8 @@
     BAND: BAND,
     clockOf: clockOf,
     timeFormat: timeFormat,
+    weekdayFormat: weekdayFormat,
+    programme: programme,
     History: History,
     spectator: spectator,
     connect: connect,

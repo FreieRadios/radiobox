@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { Recorder, stamp } from '../../src/audio/recorder';
+import { Recorder, fileSlug, recordingBase, stamp } from '../../src/audio/recorder';
 import { BackupConfig, CaptureConfig } from '../../src/config/schema';
 
 const makeLog = () => ({ info: () => {}, warn: () => {}, error: () => {} });
@@ -170,4 +170,20 @@ describe('Recorder: one continuous, tagged file per recording (roadmap M1.6)', (
     expect(files.length).toBe(1);
     expect(files[0]).toMatch(/^studiobox-\d{8}-\d{6}\.flac$/);
   }, 20000);
+});
+
+describe('recording names', () => {
+  it('spells a show out as a safe file-name part', () => {
+    expect(fileSlug('wochenmarkt')).toBe('wochenmarkt');
+    expect(fileSlug('Stadtgeflüster: Café & Straße')).toBe('stadtgefluester-cafe-strasse');
+    expect(fileSlug('../../etc/%Y')).toBe('etc-y');
+    expect(fileSlug('—')).toBe('');
+    expect(fileSlug('x'.repeat(80))).toHaveLength(60);
+  });
+
+  it('adds the show to the stamp, or leaves the name as it was', () => {
+    const ms = new Date(2026, 9, 5, 19, 0, 7).getTime();
+    expect(recordingBase(ms)).toBe('studiobox-20261005-190007');
+    expect(recordingBase(ms, 'wochenmarkt')).toBe('studiobox-20261005-190007-wochenmarkt');
+  });
 });

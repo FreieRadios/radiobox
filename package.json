@@ -20,11 +20,14 @@
     "typescript": "^5.5.3"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p packages/programme && tsc",
+    "build:programme": "tsc -p packages/programme",
+    "postinstall": "tsc -p packages/programme",
     "play": "nodemon -e ts --exec 'ts-node' src/index.ts",
     "record": "ts-node src/examples/record.ts",
     "autopilot": "ts-node src/autopilot.ts",
     "schedule": "ts-node src/examples/export-schedule.ts",
+    "schedule:parity": "ts-node src/examples/schedule-parity.ts",
     "sync": "nodemon -e ts --exec 'ts-node' 'src/examples/sync-welocal.ts'",
     "dev": "nodemon -e ts --exec 'ts-node' src/dev.ts",
     "dev:autopilot": "nodemon -e ts --exec 'ts-node' src/autopilot.ts",
@@ -35,6 +38,7 @@
     "format:check": "prettier --check \"src/**/*.{js,ts,json,md}\""
   },
   "dependencies": {
+    "@freieradios/programme": "0.1.0",
     "@types/node-osc": "^6.0.3",
     "axios": "^1.18.0",
     "basic-ftp": "^5.2.0",

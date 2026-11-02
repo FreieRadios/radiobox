@@ -1,4 +1,11 @@
 import { spawnSync } from 'node:child_process';
+import {
+  BlyxaError,
+  BlyxaSession,
+  FetchLike,
+  nowAndNext,
+  parseRules,
+} from '@freieradios/programme';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { MonitorConfig, StudioboxConfig } from './config/schema';
@@ -12,7 +19,7 @@ import { pickLanAddress } from './util/lan';
  * session, checked in a few seconds and reported with what to do about it.
  * Tools, sound cards and their channel counts, who holds a device, the output
  * level, folders, clock and time zone, disk space, the address the tablets
- * open.
+ * open, and — with the blyxa block on — the sign-in and the programme.
  *
  * The checks are pure functions over an `Env` (files, commands, disk), so
  * they are tested against canned system output; `systemEnv()` is the real one.
@@ -41,6 +48,8 @@ export interface Env {
   /** First non-internal IPv4 address, or null. */
   lanAddress(): string | null;
   now(): number;
+  /** HTTP, for the blyxa checks; absent: they are skipped. */
+  fetch?: FetchLike;
 }
 
 export function systemEnv(): Env {
@@ -79,6 +88,7 @@ export function systemEnv(): Env {
     },
     lanAddress: () => pickLanAddress(),
     now: () => Date.now(),
+    fetch: globalThis.fetch as unknown as FetchLike,
   };
 }
 
@@ -458,6 +468,104 @@ export function runDoctor(cfg: StudioboxConfig, env: Env = systemEnv()): Check[]
   }
   out.push(...folderChecks(cfg, env), ...clockChecks(env), ...diskCheck(cfg, env));
   out.push(...networkChecks(cfg, env));
+  return out;
+}
+
+/** `13:00`, or `Do., 13:00` on another day than `nowMs`. */
+const hm = (ms: number, nowMs: number): string =>
+  new Date(ms).toDateString() === new Date(nowMs).toDateString()
+    ? new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+    : new Date(ms).toLocaleString('de-DE', {
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+
+/**
+ * blyxa, when its block is on: can the device account sign in, and does the
+ * programme app serve its schedule rules — with the show on now and next as
+ * the proof that the plan reads. A refused sign-in or export, or an app
+ * without the export, fails (nothing on the day will fix it by itself); an
+ * unreachable blyxa is a warning (the session runs without it, the page says
+ * so), and so is a missing episode guide (an extra).
+ */
+export async function blyxaChecks(cfg: StudioboxConfig, env: Env): Promise<Check[]> {
+  const bx = cfg.blyxa;
+  if (!bx.enabled || !env.fetch) return [];
+  const session = new BlyxaSession({
+    url: bx.url,
+    username: bx.username,
+    password: bx.password,
+    fetch: env.fetch,
+    now: () => env.now(),
+    timeoutMs: 5000,
+  });
+  const failed = (name: string, err: unknown): Check => {
+    const denied = err instanceof BlyxaError && err.kind === 'denied';
+    // No such export: a wrong app name, which no waiting will fix either.
+    const missing = err instanceof BlyxaError && err.status === 404;
+    return {
+      name,
+      status: denied || missing ? 'fail' : 'warn',
+      detail: (err as Error).message,
+      fix: denied
+        ? `check blyxa.username / STUDIOBOX_BLYXA_PASSWORD, and that "${bx.username}" may read the app "${bx.app}"`
+        : missing
+          ? `is blyxa.app the programme app (e.g. radioz-programm)?`
+          : `is blyxa running at ${bx.url}? The session runs without it, the page then says so`,
+    };
+  };
+  try {
+    await session.token();
+  } catch (err) {
+    return [failed('blyxa: sign-in', err)];
+  }
+  const out: Check[] = [
+    { name: 'blyxa: sign-in', status: 'ok', detail: `${bx.url} as "${bx.username}"` },
+  ];
+  try {
+    const rules = parseRules(await session.exportRows(bx.app, 'schedule-rules'));
+    if (!rules.length) {
+      out.push({
+        name: 'blyxa: programme',
+        status: 'warn',
+        detail: `the schedule rules of "${bx.app}" are empty: no show will be named`,
+        fix: 'is blyxa.app the programme app (e.g. radioz-programm)?',
+      });
+      return out;
+    }
+    const t = env.now();
+    const { now, next } = nowAndNext(rules, t);
+    const name = (a: { name: string; isRepeat: boolean }) =>
+      `${a.name}${a.isRepeat ? ' (Wdh.)' : ''}`;
+    out.push({
+      name: 'blyxa: programme',
+      status: 'ok',
+      detail:
+        `${rules.length} rules in "${bx.app}"; now: ` +
+        (now ? `${name(now)} until ${hm(now.endMs, t)}` : 'no show') +
+        `; next: ${next ? `${name(next)} at ${hm(next.startMs, t)}` : 'none within 8 days'}`,
+    });
+  } catch (err) {
+    out.push(failed('blyxa: programme', err));
+    return out;
+  }
+  // The episode guide is an extra: without it the host has no Ablauf.
+  try {
+    const n = (await session.exportRows(bx.app, 'episodes')).length;
+    out.push({
+      name: 'blyxa: episode guide',
+      status: 'ok',
+      detail: `${n} episode(s) from yesterday to tomorrow`,
+    });
+  } catch (err) {
+    out.push({
+      name: 'blyxa: episode guide',
+      status: 'warn',
+      detail: `no episodes export (${(err as Error).message}): the host gets no Ablauf`,
+      fix: `give "${bx.username}" the "episodes", "episode-topics" and "episode-questions" exports of "${bx.app}"`,
+    });
+  }
   return out;
 }
 

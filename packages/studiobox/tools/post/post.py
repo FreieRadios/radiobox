@@ -64,8 +64,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ap.add_argument("recording", help="<name>.multitrack.json")
     ap.add_argument("--out", help="output directory (default: post/<name>/ beside the recording)")
-    ap.add_argument("--title", help="show title for file names and tags (default: the FLAC's TITLE tag)")
-    ap.add_argument("--subtitle", default="", help="episode subtitle, e.g. the guests' project")
+    ap.add_argument("--title", help="show title for file names and tags (default: the show from blyxa, else the FLAC's TITLE tag)")
+    ap.add_argument("--subtitle", default=None, help="episode subtitle, e.g. the guests' project (default: the episode's title in blyxa)")
     ap.add_argument("--date", help="YYYY-MM-DD (default: from the recording's name)")
     ap.add_argument("--speaker", action="append", metavar="CHANNEL=NAME", help="person at a mic, e.g. 'Gast 1=Maria' (repeatable)")
     ap.add_argument("--mics", help="comma-separated channel names to use (default: every mic with a signal)")
@@ -91,7 +91,11 @@ def main(argv=None):
     work = os.path.join(out, "work")
     os.makedirs(work, exist_ok=True)
     log = Log(os.path.join(work, "post.log"))
-    title = args.title or rec.tags.get("TITLE") or rec.base
+    # A recording that knew its show (blyxa): the show is the title, the
+    # episode the subtitle. Older ones: the TITLE tag.
+    title = args.title or rec.show or rec.tags.get("TITLE") or rec.base
+    if args.subtitle is None:
+        args.subtitle = rec.episode_title or ""
     date = args.date or rec.date or ""
     name = f"{title} {date}".strip() + (f" – {args.subtitle}" if args.subtitle else "")
     speakers = dict(parse_pairs(args.speaker, "speaker"))
@@ -216,7 +220,7 @@ def main(argv=None):
 
     base_vocab = [os.path.join(HERE, "vocab", f) for f in ("default.txt", "local.txt")]
     vocab = asr.load_vocab([f for f in base_vocab if os.path.exists(f)] + args.vocab)
-    hotwords = ", ".join(dict.fromkeys(list(speakers.values()) + ([title] if args.title else []) + vocab)) or None
+    hotwords = ", ".join(dict.fromkeys(list(speakers.values()) + ([title] if args.title or rec.show else []) + vocab)) or None
 
     # ---------------------------------------------------------------- asr
     if "asr" in steps:

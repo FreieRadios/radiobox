@@ -46,6 +46,10 @@ GPU needs the user in the `render` group — `sg render -c '…'`).
   --facts facts.txt
 ```
 
+- `--title` / `--subtitle` default to the show and the episode title that
+  studiobox took from blyxa when the recording started (`programme` in the
+  `.multitrack.json`, and the ALBUM tag); without them, the FLAC's TITLE.
+  Such a recording is named `studiobox-<stamp>-<show slug>.*`.
 - `--speaker CHANNEL=NAME` names the person at a mic (channel names from the
   `.multitrack.json`); unnamed mics keep their channel name. Mics without a
   signal are left out (`--mics` to choose by hand).
@@ -137,4 +141,4 @@ cp -a recordings/post/<name> recordings/post/<name>-gekuerzt   # never cp -al
 - Talk over a song's middle (not running into or out of it) is treated as
   bleed from the room speakers and stays closed.
 - Cough/laughter cuts: not built (list them for the editor, never cut blindly).
-- Vocabulary from eve's episode guide: planned; today `--vocab`.
+- Vocabulary from blyxa's episode guide: planned; today `--vocab`.

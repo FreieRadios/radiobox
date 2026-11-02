@@ -8,7 +8,8 @@
 <link rel="stylesheet" href="tokens.css">
 <style>
  /* Spectator view (docs/design-guidelines.md, section 3): one screen, nothing
-    to press — on air or not, what is playing, the programme level, the clock.
+    to press — on air or not, what is playing, the show on air and the next
+    one (with blyxa), the programme level, the clock.
     It is what any browser without a role token gets. Unlike the other views
     it shows what listeners hear *now*: the title and the level are looked up
     one air delay back, and the clock is the ordinary one. */
@@ -31,6 +32,11 @@
  .nl{font-size:clamp(1rem,2.6vmin,1.375rem);font-weight:600;color:var(--info)}
  #title{font-size:clamp(1.375rem,5vmin,2.5rem);font-weight:600;overflow-wrap:anywhere}
  #title.idle{color:var(--muted);font-weight:400}
+ /* The show on air and the next one, from the station's plan (blyxa). */
+ #pNow{font-size:clamp(1.25rem,4vmin,2rem);font-weight:600;overflow-wrap:anywhere}
+ #pNow.idle{color:var(--muted);font-weight:400}
+ .pn{font-size:clamp(1rem,2.6vmin,1.375rem);color:var(--muted);overflow-wrap:anywhere}
+ .pn.warn{color:var(--warn)}
  footer{display:flex;flex-direction:column;gap:10px}
  .pl{display:flex;justify-content:space-between;font-size:clamp(.9375rem,2.2vmin,1.125rem);color:var(--muted)}
 </style>
@@ -47,6 +53,12 @@
   <div class="nl">Jetzt läuft</div>
   <div id="title" class="idle">–</div>
  </div>
+ <div id="prog" hidden>
+  <div class="nl">Sendung</div>
+  <div id="pNow" class="idle"></div>
+  <div id="pNext" class="pn"></div>
+  <div id="pNote" class="pn warn" hidden></div>
+ </div>
 </main>
 <footer class="stale">
  <div class="pl"><span>Programm</span><span><span id="lufs">–</span> LUFS</span></div>
@@ -59,6 +71,7 @@
  var $=function(id){return document.getElementById(id);};
  var put=function(el,t){if(el.textContent!==t)el.textContent=t;};
  var hist=new SB.History(),skew=0,clockFmt=SB.timeFormat(undefined,true),airKey=null,shownDb=null;
+ var hmFmt=SB.timeFormat(undefined,false),dayFmt=SB.weekdayFormat(undefined),prog=null;
  // prefers-reduced-motion: the level moves 5 times a second instead of 20.
  var calm=!!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches),drawnAt=0;
  var cover=$('pkm').querySelector('.cover');
@@ -84,14 +97,27 @@
   if(db!==shownDb){shownDb=db;$('pkm').setAttribute('aria-valuenow',db);$('pkm').setAttribute('aria-valuetext',SB.fmt(db,0)+' dB');}
  }
 
+ // The show listeners hear now and the next one. The status is computed on
+ // Sendezeit; read against the plain clock it turns over when listeners
+ // hear the change.
+ function renderProg(now){
+  var v=SB.programme(prog,now,function(ms){return hmFmt.format(ms);},function(ms){return dayFmt.format(ms);});
+  $('prog').hidden=!v;if(!v)return;
+  $('pNow').className=v.name?'':'idle';
+  put($('pNow'),v.name?v.name+(v.episode?' – '+v.episode:''):v.now);
+  put($('pNext'),[v.name?v.until:'',v.next].filter(Boolean).join(' · '));
+  $('pNote').hidden=!v.note;put($('pNote'),v.note);}
+
  // What listeners hear is now, so this is the plain clock, not Sendezeit.
- function tick(){put($('clock'),clockFmt.format(Date.now()+skew));}
+ function tick(){var now=Date.now()+skew;put($('clock'),clockFmt.format(now));renderProg(now);}
  setInterval(tick,250);
 
  SB.connect({
   onState:function(st){document.body.className=st;
    put($('conn'),st==='lost'?'Verbindung weg – verbinde neu …':'Verbinde …');},
-  onHello:function(h){if(h.tz)clockFmt=SB.timeFormat(h.tz,true);SB.techBack(h);},
+  onHello:function(h){if(h.tz){clockFmt=SB.timeFormat(h.tz,true);hmFmt=SB.timeFormat(h.tz,false);
+   dayFmt=SB.weekdayFormat(h.tz);}SB.techBack(h);},
+  onProgramme:function(p){prog=p;tick();},
   onSnapshot:onSnapshot
  });
 })();

@@ -46,8 +46,9 @@ export class PlayoutPipeline {
   private fileDirs: FileDirs;
   private playQueue: QueuePlayer;
   private meters: MeterServer | null;
-  /** Listener feedback from eve for the show on air (see ListenerFeed). */
-  private listeners: ListenerFeed | null = null;
+  /** The connection to blyxa: programme, listener feedback, episode guide
+   *  (see ListenerFeed). */
+  private blyxa: ListenerFeed | null = null;
   private scheduler: Scheduler | null;
   private outL: Float32Array;
   private outR: Float32Array;
@@ -92,10 +93,13 @@ export class PlayoutPipeline {
     }
     this.monitor = new Monitor(cfg.output.monitor, cfg.capture, makeLog('monitor'));
     this.meters = cfg.meters.enabled
-      ? new MeterServer(cfg.meters.port, makeLog('meters'), cfg.meters.roles, {
-          logo: cfg.meters.logo,
-          logoAlt: cfg.meters.logoAlt ?? 'studiobox',
-        })
+      ? new MeterServer(
+          cfg.meters.port,
+          makeLog('meters'),
+          cfg.meters.roles,
+          { logo: cfg.meters.logo, logoAlt: cfg.meters.logoAlt ?? 'studiobox' },
+          cfg.meters.healthPort
+        )
       : null;
     // Listening in: the box relays what goes to its sound card, so a tablet
     // hears a stream without being handed its URL (and the sender's token).
@@ -124,19 +128,20 @@ export class PlayoutPipeline {
     this.meters?.onListFiles((folder, sub) => this.fileDirs.list(folder, sub));
     this.meters?.onListScheduled(() => this.scheduler?.upcoming() ?? []);
     this.meters?.onResolveFile((folder, name) => this.fileDirs.resolve(folder, name));
-    // Listener feedback for the host: read-only from eve, on the page only.
+    // blyxa: the programme for every page, listener feedback and the episode
+    // guide for the host, the show a recording belongs to. Read-only.
     // No air delay here: the wall clock is the on-air clock.
-    if (cfg.listeners.enabled && !this.meters) {
-      log.warn('listeners.enabled needs meters.enabled (the feedback is shown on the page)');
-    } else if (cfg.listeners.enabled) {
-      this.listeners = new ListenerFeed({
-        cfg: cfg.listeners,
+    if (cfg.blyxa.enabled) {
+      const feed = new ListenerFeed({
+        cfg: cfg.blyxa,
         clock: Date.now,
         onChange: (s) => this.meters?.broadcastListeners(s),
-        log: makeLog('listeners'),
+        onProgramme: (p) => this.meters?.broadcastProgramme(p),
+        log: makeLog('blyxa'),
       });
-      const feed = this.listeners;
+      this.blyxa = feed;
       this.meters?.onListListeners(() => feed.status());
+      this.meters?.onListProgramme(() => feed.programmeStatus());
     }
     this.scheduler = cfg.filePlayer.autoPlay.enabled
       ? new Scheduler(
@@ -272,7 +277,7 @@ export class PlayoutPipeline {
     this.pump();
     this.scheduler?.start();
     this.autoStartStream?.();
-    this.listeners?.start();
+    this.blyxa?.start();
 
     if (this.meters) {
       this.meters.start();
@@ -285,7 +290,7 @@ export class PlayoutPipeline {
     this.stopping = true;
     if (this.metersTimer) clearInterval(this.metersTimer);
     this.scheduler?.stop();
-    this.listeners?.stop();
+    this.blyxa?.stop();
     this.meters?.stop();
     this.filePlayer.shutdown();
     this.bedPlayer?.shutdown();

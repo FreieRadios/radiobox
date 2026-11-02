@@ -180,3 +180,16 @@ filePlayer:
     havarie:
       afterSeconds: 10
       belowDb: -50
+
+# blyxa (roadmap M1.16): the programme on every view, the show a recording
+# belongs to (file name, tags, multitrack .json), listener feedback and the
+# episode guide for the host. Read-only. ADAPT: the URL; keep the password
+# out of this file (set STUDIOBOX_BLYXA_PASSWORD, e.g. in the systemd unit).
+# `studiobox doctor` then checks the sign-in and the schedule rules.
+blyxa:
+  enabled: false
+  url: https://blyxa.example.org # ADAPT
+  app: radioz-programm
+  username: studiobox
+  password: '' # from STUDIOBOX_BLYXA_PASSWORD
+  pollSeconds: 45

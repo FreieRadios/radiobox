@@ -28,15 +28,31 @@ class Recording:
     started_at: str
     channels: list[Channel]
     tags: dict[str, str] = field(default_factory=dict)
+    # The show from blyxa's plan, as studiobox wrote it into the .json
+    # (`programme`: slug, name, episodeId, episodeTitle, startMs, endMs); None
+    # without one. (`programme` the property is the programme channels.)
+    plan: dict | None = None
+
+    @property
+    def show(self) -> str | None:
+        """The show's name: from the .json, else the ALBUM tag."""
+        return (self.plan or {}).get("name") or self.tags.get("ALBUM") or None
+
+    @property
+    def episode_title(self) -> str | None:
+        """The episode's title in blyxa, when it had one."""
+        return (self.plan or {}).get("episodeTitle") or None
 
     @property
     def base(self) -> str:
-        """`studiobox-20261101-180000` — the recording's name without suffixes."""
+        """`studiobox-20261101-180000` (or `…-180000-<show slug>`) — the
+        recording's name without suffixes."""
         return os.path.basename(self.json_path).removesuffix(".multitrack.json")
 
     @property
     def date(self) -> str | None:
-        """`2026-10-07` from the file name's stamp (local time), else the tag."""
+        """`2026-10-07` from the file name's stamp (local time), else the tag.
+        A show's slug may follow the stamp; it never starts the name."""
         parts = self.base.split("-")
         if len(parts) >= 3 and len(parts[1]) == 8 and parts[1].isdigit():
             s = parts[1]
@@ -107,6 +123,7 @@ def load(json_path: str) -> Recording:
         started_at=str(meta.get("startedAt", "")),
         channels=channels,
         tags=_ffprobe_tags(flac),
+        plan=meta.get("programme") if isinstance(meta.get("programme"), dict) else None,
     )
 
 

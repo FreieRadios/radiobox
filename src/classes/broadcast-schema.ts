@@ -1,7 +1,12 @@
 import { dataFromXlsx, getPath } from '../helper/files';
-import { Broadcast, BroadcastSchemaProps, Schedule, TimeSlot } from '../types/types';
-import { DateTime, Settings } from 'luxon';
-import { vd } from '../helper/helper';
+import {
+  Broadcast,
+  BroadcastSchemaProps,
+  BroadcastSource,
+  Schedule,
+  TimeSlot,
+} from '../types/types';
+import { makeBroadcast, titleParts } from '../helper/broadcast';
 
 /*
  * Class to read a schema xlsx-file
@@ -25,7 +30,7 @@ import { vd } from '../helper/helper';
  * Schedule parts must be comma separated,
  * Schedule blocks must be semicolon separated.
  */
-export default class BroadcastSchema {
+export default class BroadcastSchema implements BroadcastSource {
   // path & filename of xlsx-schema file
   schemaFile: string;
   // name of the station for info & titles
@@ -68,75 +73,16 @@ export default class BroadcastSchema {
   }
 
   broadcastFactory(cols: string[]): Broadcast {
-    const broadcast = {
-      name: cols[0],
-      info: cols.filter((cell, colId) => colId > 0 && !this.weekdayColIds.includes(colId)),
-      schedules: this.getSchedules(cols, cols[0]),
-      getTitle: (slot?: TimeSlot, schema?: string[], glue?: string) => {
-        glue = glue || ' - ';
-        return this.getTitle(broadcast, slot, schema)
-          .filter((part) => part?.length > 0)
-          .join(glue);
-      },
-    };
-    return broadcast;
+    return makeBroadcast(
+      cols[0],
+      cols.filter((cell, colId) => colId > 0 && !this.weekdayColIds.includes(colId)),
+      this.getSchedules(cols, cols[0]),
+      this.stationName
+    );
   }
 
-  getTitle = (broadcast: Broadcast, slot?: TimeSlot, schema?: string[]) => {
-    const parts = [];
-    schema = schema || ['name', 'startEndTime', 'info_0'];
-    schema.forEach((schemaKey) => {
-      let part = '';
-      switch (schemaKey) {
-        case 'name':
-          part = broadcast.name;
-          break;
-        case 'startTime':
-          part = slot?.start.toLocaleString(DateTime.TIME_24_SIMPLE);
-          break;
-        case 'startEndTime':
-          part =
-            slot?.start.toLocaleString(DateTime.TIME_24_SIMPLE) +
-            '-' +
-            slot?.end.toLocaleString(DateTime.TIME_24_SIMPLE);
-          break;
-        case 'endTime':
-          part = slot?.end.toLocaleString(DateTime.TIME_24_SIMPLE);
-          break;
-        case 'startDate':
-          part = slot?.start
-            .setLocale(process.env.SCHEDULE_LOCALE)
-            .toLocaleString(DateTime.DATE_SHORT);
-          break;
-        case 'endDate':
-          part = slot?.end
-            .setLocale(process.env.SCHEDULE_LOCALE)
-            .toLocaleString(DateTime.DATE_SHORT);
-          break;
-        case 'date':
-          part = slot?.start.toFormat('yyyy-MM-dd');
-          break;
-        case 'info_0':
-          part = broadcast.info[0];
-          break;
-        case 'info_1':
-          part = broadcast.info[1];
-          break;
-        case 'info_2':
-          part = broadcast.info[2];
-          break;
-        case 'station':
-          part = this.stationName;
-          break;
-        default:
-          part = schemaKey;
-          break;
-      }
-      parts.push(part);
-    });
-
-    return parts;
-  };
+  getTitle = (broadcast: Broadcast, slot?: TimeSlot, schema?: string[]) =>
+    titleParts(broadcast, this.stationName, slot, schema);
 
   setWeekdayColIds(header: string[]) {
     const colIds = [];

@@ -2,12 +2,15 @@ import { DateTime } from 'luxon';
 import { timeFormats, vd } from '../helper/helper';
 import {
   fetchSchemaFromNextcloud,
+  getBlyxaSource,
   getNextcloud,
   getRecorder,
   getSchedule,
   getSchema,
   getWelocal,
   putSchemaToFTP,
+  scheduleSource,
+  ScheduleSourceKind,
   updateStreamMeta,
 } from '../index';
 import { getDateStartEnd } from '../helper/date-time';
@@ -38,6 +41,7 @@ export interface FinishedHandlerDeps {
 }
 
 interface AutopilotConfig {
+  scheduleSource: ScheduleSourceKind;
   schemaFilename: string;
   uploadNextcloud: boolean;
   uploadWelocal: boolean;
@@ -201,7 +205,7 @@ export class Autopilot {
     );
     this.log(
       'autopilot',
-      `config: schemaFilename=${config.schemaFilename} uploadWelocal=${config.uploadWelocal} uploadNextcloud=${config.uploadNextcloud} putSchemaDays=[${config.putSchemaDays.join(',')}] copyRepeat=${config.doCopyRepeat} cleanRepeats=${config.doCleanRepeats} disableRecording=${config.disableRecording}`
+      `config: scheduleSource=${config.scheduleSource} schemaFilename=${config.schemaFilename} uploadWelocal=${config.uploadWelocal} uploadNextcloud=${config.uploadNextcloud} putSchemaDays=[${config.putSchemaDays.join(',')}] copyRepeat=${config.doCopyRepeat} cleanRepeats=${config.doCleanRepeats} disableRecording=${config.disableRecording}`
     );
 
     if (config.disableRecording) {
@@ -220,6 +224,7 @@ export class Autopilot {
 
   private loadConfig(): AutopilotConfig {
     return {
+      scheduleSource: scheduleSource(),
       uploadNextcloud: this.parseBool(process.env.AUTOPILOT_UPLOAD_NEXTCLOUD, true),
       uploadWelocal: this.parseBool(process.env.AUTOPILOT_UPLOAD_WELOCAL, true),
       putSchemaDays: this.parseDays(process.env.AUTOPILOT_PUT_SCHEMA_DAYS),
@@ -233,7 +238,12 @@ export class Autopilot {
     };
   }
 
+  // The programme: read from blyxa, or the sheet (fetched fresh from Nextcloud
+  // when AUTOPILOT_SYNC_SCHEMA_FILE says so).
   private async syncSchema(config: AutopilotConfig) {
+    if (config.scheduleSource === 'blyxa') {
+      return getBlyxaSource().load();
+    }
     if (config.doSyncSchemaFile) {
       await fetchSchemaFromNextcloud();
     }

@@ -9,10 +9,14 @@ import * as path from 'node:path';
  * to boot, plus hooks to click things, answer fetches and push WebSocket
  * frames. It is a black-box test — everything goes through the stubbed DOM.
  */
-function pageScript(): string {
+function pageScript(healthPort = ''): string {
   const src = fs.readFileSync(path.join(__dirname, '../../src/meters/server.ts'), 'utf8');
   const page = src.split('const PAGE = `')[1].split('`;\n')[0];
-  return page.split('<script>')[1].split('</script>')[0].replace('__SERVER_TZ__', 'Europe/Berlin');
+  return page
+    .split('<script>')[1]
+    .split('</script>')[0]
+    .replace('__SERVER_TZ__', 'Europe/Berlin')
+    .replace('__HEALTH_PORT__', healthPort);
 }
 
 /** A technician page (/einstellungen, /einmessen): its inline script, run
@@ -166,7 +170,8 @@ function boot(
   folders = FOLDERS,
   search = '',
   connectBody: unknown = { enabled: true, pinned: true, links: [] },
-  page: 'desk' | 'einstellungen' | 'einmessen' = 'desk'
+  page: 'desk' | 'einstellungen' | 'einmessen' = 'desk',
+  healthPort = ''
 ) {
   const els: Record<string, El> = {};
   const byId = (id: string) => (els[id] ??= new El());
@@ -241,12 +246,12 @@ function boot(
     'clearTimeout',
     'Date',
     'SB',
-    page === 'desk' ? pageScript() : techPageScript(page)
+    page === 'desk' ? pageScript(healthPort) : techPageScript(page)
   );
   run(
     document,
     {},
-    { host: 'box:4445', search },
+    { host: 'box:4445', hostname: 'box', protocol: 'http:', search },
     WS,
     fetchStub,
     () => 0,
@@ -1956,6 +1961,15 @@ describe('meters page — roles', () => {
     expect(p.byId('vGuest').href).toBe('/guest?k=T');
     expect(p.byId('vSpec').href).toBe('/spectator?k=T');
     expect(p.byId('vTech').attrs['aria-current']).toBe('page');
+    // No health page configured: the link stays hidden and unset.
+    expect(p.byId('vHealth').href).toBe('');
+  });
+
+  it('links the box health page on its own port', async () => {
+    const p = boot(LISTINGS, FOLDERS, '?k=T', undefined, 'desk', '4446');
+    await p.flush();
+    expect(p.byId('vHealth').href).toBe('http://box:4446/');
+    expect(p.byId('vHealth').style.display).toBe('');
   });
 
   it('tells a host who is up while the technician measures', async () => {
@@ -2038,7 +2052,7 @@ describe('meters page — Hörer:innen (listener feedback)', () => {
     ...over,
   });
 
-  it('stays off the page on a box without eve', async () => {
+  it('stays off the page on a box without blyxa', async () => {
     const p = boot(LISTINGS);
     await p.flush();
     // Hidden in the markup, and nothing ever shows it (the stub has no markup).
@@ -2081,12 +2095,12 @@ describe('meters page — Hörer:innen (listener feedback)', () => {
     expect(p.byId('lisSum').textContent).toBe('3 Kommentare · 1 neu');
   });
 
-  it('never lets an unreachable eve look like quiet listeners', async () => {
+  it('never lets an unreachable blyxa look like quiet listeners', async () => {
     const p = boot(LISTINGS);
     await p.flush();
     p.push({ type: 'listeners', status: status({ state: 'offline' }) });
     expect(p.byId('lisState').style.display).toBe('');
-    expect(p.byId('lisState').textContent).toBe('eve nicht erreichbar – Stand 18:13');
+    expect(p.byId('lisState').textContent).toBe('blyxa nicht erreichbar – Stand 18:13');
     expect(p.byId('lisState').has('warn')).toBe(true);
     p.push({ type: 'listeners', status: status({ state: 'ok' }) });
     expect(p.byId('lisState').style.display).toBe('none');
@@ -2101,7 +2115,76 @@ describe('meters page — Hörer:innen (listener feedback)', () => {
   });
 });
 
-describe('meters page — Sendung (the episode guide from eve)', () => {
+describe('meters page — Programm (now and next from blyxa)', () => {
+  const hm = (ms: number) =>
+    new Intl.DateTimeFormat('de-DE', {
+      timeZone: 'Europe/Berlin',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(ms);
+  const airing = (name: string, startMs: number, endMs: number, repeat = false) => ({
+    slug: name.toLowerCase(),
+    name,
+    caption: null,
+    startMs,
+    endMs,
+    repeat,
+  });
+
+  it('stays off the page on a box without blyxa', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    expect(p.byId('prog').style.display).toBeUndefined();
+  });
+
+  it('says what is on until when, how long still, and what comes next', async () => {
+    const p = boot(LISTINGS, FOLDERS, '?k=H');
+    await p.flush();
+    const t = Date.now();
+    const end = t + 20 * 60_000;
+    p.push({
+      type: 'programme',
+      programme: {
+        state: 'ok',
+        now: airing('Wochenmarkt', t - 40 * 60_000, end),
+        next: airing('Stadtgeflüster', end, end + 3_600_000, true),
+        episodeTitle: 'Stadtbäume',
+        rulesAt: t,
+      },
+    });
+    expect(p.byId('prog').style.display).toBe('');
+    expect(p.byId('progNow').textContent).toBe(`Jetzt: Wochenmarkt bis ${hm(end)} · „Stadtbäume“`);
+    expect(p.byId('progLeft').textContent).toBe('noch 20 min');
+    expect(p.byId('progNext').textContent).toBe(`Danach: Stadtgeflüster (Wdh.) ab ${hm(end)}`);
+    expect(p.byId('progNote').style.display).toBe('none');
+    // Nothing on the line is a control: the programme is read-only.
+    expect(p.sent.filter((m) => m.type !== 'hello')).toEqual([]);
+  });
+
+  it('says "Kein Sendeplatz" in a gap and when the plan is out of reach', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    const t = Date.now();
+    p.push({
+      type: 'programme',
+      programme: {
+        state: 'offline',
+        now: null,
+        next: airing('Nachtschicht', t + 3_600_000, t + 7_200_000),
+        episodeTitle: null,
+        rulesAt: t,
+      },
+    });
+    expect(p.byId('progNow').textContent).toBe('Kein Sendeplatz');
+    expect(p.byId('progLeft').style.display).toBe('none');
+    expect(p.byId('progNext').textContent).toMatch(/^Danach: Nachtschicht ab /);
+    expect(p.byId('progNote').textContent).toBe(`Sendeplan nicht erreichbar – Stand ${hm(t)}`);
+    expect(p.byId('progNote').style.display).toBe('');
+  });
+});
+
+describe('meters page — Sendung (the episode guide from blyxa)', () => {
   const episode = {
     id: 'ep1',
     title: 'Folge 12',
@@ -2169,7 +2252,7 @@ describe('meters page — Sendung (the episode guide from eve)', () => {
     expect(p.sent.slice(before)).toEqual([]);
   });
 
-  it('is absent without a show on air, and says when eve has no guide', async () => {
+  it('is absent without a show on air, and says when blyxa has no guide', async () => {
     const p = boot(LISTINGS);
     await p.flush();
     p.push({ type: 'listeners', status: status({ show: null, episode: null, guide: 'pending' }) });
@@ -2177,18 +2260,18 @@ describe('meters page — Sendung (the episode guide from eve)', () => {
     p.push({ type: 'listeners', status: status({ episode: null, guide: 'none' }) });
     expect(p.byId('guidebox').style.display).toBe('');
     expect(p.byId('gdState').textContent).toBe(
-      'Für diese Sendung ist in eve kein Ablauf vorbereitet'
+      'Für diese Sendung ist in blyxa kein Ablauf vorbereitet'
     );
     expect(p.byId('gdBody').style.display).toBe('none');
   });
 
-  it('keeps the last guide when eve stops answering, and says so', async () => {
+  it('keeps the last guide when blyxa stops answering, and says so', async () => {
     const p = boot(LISTINGS);
     await p.flush();
     p.push({ type: 'listeners', status: status() });
     p.push({ type: 'listeners', status: status({ guide: 'unavailable' }) });
     expect(p.byId('gdState').textContent).toBe(
-      'Stand von vorhin – eve liefert den Ablauf gerade nicht'
+      'Stand von vorhin – blyxa liefert den Ablauf gerade nicht'
     );
     expect(p.byId('gdState').has('warn')).toBe(true);
     expect(p.byId('gdParts').innerHTML).toContain('Was ist Erfolg?');

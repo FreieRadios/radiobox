@@ -233,29 +233,39 @@ meters:
   # logoAlt is what a screen reader says for it.
   # logo: logo-example.svg
   # logoAlt: Radio Beispiel
+  # The box's health page (the kiosk screen, station/bin/health.js) on this
+  # host: the technician's menu links it (⋮ → Ansicht → Zustand der Box).
+  # A station box sets it from HEALTH_PORT at every start.
+  # healthPort: 4446
   roles:
     enabled: false
     # tokens: { tech: '…', host: '…', guest: '…' } # fixed; else new per start
     # stream: '…' # for /stream only (a box at the desk); pin it, the box keeps the URL
 
-# Optional: listener feedback from eve. Listeners send comments and hearts to
-# the show on air from eve's public page; a comment shows up here only after
-# somebody not at the microphone released it (in eve, /app/<app>/feedback).
-# The operators' page then shows the released comments and a heart count for
-# the show the schedule has on air (read from eve's schedule rules against
-# studiobox's clock), from the start of its slot on. Above it, the show's
-# episode as prepared in eve: opening and closing, the topics in order, the
-# must-ask questions (eve's `episodes`, `episode-topics`, `episode-questions`
-# exports; an eve without them only costs the guide). studiobox signs in as a
-# read-only device account and writes nothing to eve.
-listeners:
+# Optional: the connection to blyxa, the station's database. studiobox signs
+# in as a read-only device account and writes nothing to blyxa. With it:
+#  - the programme: every view shows the show on air and the next one, from
+#    the programme app's schedule rules (the same expansion as the station's
+#    website), read against studiobox's clock (Sendezeit in live mode);
+#  - the show a recording belongs to (on air, or starting within 30 min): its
+#    slug goes into the file names, its name and episode into the tags and
+#    the multitrack's .json;
+#  - listener feedback for the host: listeners send comments and hearts to
+#    the show on air from blyxa's public page; a comment shows up here only
+#    after somebody not at the microphone released it (in blyxa). From the
+#    start of the live slot on air; reruns have none;
+#  - the episode guide: opening and closing, the topics in order, the
+#    must-ask questions (the `episodes`, `episode-topics`, `episode-questions`
+#    exports; a blyxa without them only costs the guide).
+# `studiobox doctor` checks the sign-in and the schedule rules.
+blyxa:
   enabled: false
-  url: http://localhost:3000 # eve's API; Socket.IO runs on the same host
-  app: my-station # the eve app's name (required when enabled)
-  username: studiobox # a `studiodevice` account
-  password: '' # or set STUDIOBOX_EVE_PASSWORD in the environment
-  pollSeconds: 45 # fallback when eve's change socket is down (30–300)
-  # show: wochenmarkt # rehearsal only: pin a show slug instead of the schedule
+  url: http://localhost:3000 # blyxa's API; Socket.IO runs on the same host
+  app: radioz-programm # the programme app's name (required when enabled)
+  username: studiobox # a device account (two-factor sign-in off)
+  password: '' # or set STUDIOBOX_BLYXA_PASSWORD in the environment
+  pollSeconds: 45 # fallback when blyxa's change socket is down (30–300)
+  # show: wochenmarkt # rehearsal only: pin the feedback/guide to a show slug
 
 # Optional: a local audio file player exposed on the meters page. The configured
 # `dirs` appear in a folder dropdown; clicking a file decodes it to 48 kHz

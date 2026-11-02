@@ -1,26 +1,46 @@
 import { io } from 'socket.io-client';
-import { ListenersConfig } from '../config/schema';
+import {
+  Airing,
+  BlyxaError,
+  BlyxaSession,
+  FetchLike,
+  ScheduleRule,
+  parseRules,
+} from '@freieradios/programme';
+import { BlyxaConfig } from '../config/schema';
 import { Log } from '../util/log';
-import { EpisodeGuide, buildGuide, parseEpisodes, pickEpisode } from './episode';
-import { EveError, EveSession, FetchLike } from './eve-session';
-import { ScheduleRule, Slot, parseRules, slotAt } from './schedule-rules';
+import { EpisodeGuide, EpisodeRow, buildGuide, parseEpisodes, pickEpisode } from './episode';
+import {
+  ProgrammeStatus,
+  liveAt,
+  nextBoundary,
+  programmeOf,
+  recordingShowAt,
+  toProgrammeAiring,
+} from './programme';
 
 /**
- * Listener feedback from eve, for the show on air.
+ * studiobox's connection to blyxa: listener feedback for the show on air,
+ * the episode guide, and the programme (now and next).
  *
- * Listeners send comments and hearts to a show on eve's public page; a
+ * Listeners send comments and hearts to a show on blyxa's public page; a
  * comment waits there until somebody who is not at the microphone releases
  * it. studiobox reads what was released and how many hearts came in, for the
  * show its own clock says is on air, from the start of that slot on — so the
  * screen starts empty at every broadcast. It signs in as a read-only device
- * and writes nothing to eve.
+ * and writes nothing to blyxa.
  *
  * Alongside, the episode on air and its conversation guide (opening and
  * closing, topics, must-ask questions — see `episode.ts`), for the host. It
- * is fetched when the show changes, when eve announces an edit, and every few
- * minutes; an eve without those exports costs the feedback nothing.
+ * is fetched when the show changes, when blyxa announces an edit, and every
+ * few minutes; a blyxa without those exports costs the feedback nothing.
  *
- * eve announces changes over Socket.IO (`element:changed`,
+ * The programme — what is on now and what comes next, repeats included — is
+ * expanded from the same schedule rules (`programme.ts`) and pushed to every
+ * page, not only the operators'; it is recomputed at the next airing boundary
+ * and at least every 30 s, and sent only when it changed.
+ *
+ * blyxa announces changes over Socket.IO (`element:changed`,
  * `relation:changed`, notifications without data); each one triggers a
  * debounced refetch of the small exports. A slow poll covers a socket that is
  * down.
@@ -42,7 +62,7 @@ export interface ListenerShow {
 
 export type ListenerState = 'connecting' | 'ok' | 'offline' | 'denied';
 
-/** `none`: eve has no episode for the show on air. `unavailable`: eve could
+/** `none`: blyxa has no episode for the show on air. `unavailable`: blyxa could
  *  not say (the exports are missing, or it is away) — `episode` is then the
  *  last one it served for this broadcast, if any. */
 export type GuideState = 'pending' | 'ok' | 'none' | 'unavailable';
@@ -59,9 +79,9 @@ export interface ListenerStatus {
   /** The episode on air and its conversation guide. */
   episode: EpisodeGuide | null;
   guide: GuideState;
-  /** `offline`/`denied`: what is shown is the last thing eve said (if any). */
+  /** `offline`/`denied`: what is shown is the last thing blyxa said (if any). */
   state: ListenerState;
-  /** When eve last answered, ms. */
+  /** When blyxa last answered, ms. */
   updatedMs: number | null;
 }
 
@@ -78,11 +98,20 @@ export type SocketFactory = (url: string, auth: (cb: (data: object) => void) => 
 const defaultSocket: SocketFactory = (url, auth) =>
   io(url, { auth, reconnectionDelayMax: 30_000 }) as unknown as SocketLike;
 
+/** The show a recording belongs to (see `ListenerFeed.recordingShow`). */
+export interface RecordingShow {
+  airing: Airing;
+  /** Its episode in blyxa, when there is one. */
+  episode: { id: string; title: string } | null;
+}
+
 export interface ListenerFeedOptions {
-  cfg: ListenersConfig;
+  cfg: BlyxaConfig;
   /** Sendezeit: the clock the schedule is read on. */
   clock: () => number;
   onChange: (status: ListenerStatus) => void;
+  /** The programme changed (pushed to every page). */
+  onProgramme?: (status: ProgrammeStatus) => void;
   log: Log;
   fetch?: FetchLike;
   /** null: no socket, poll only. */
@@ -93,6 +122,8 @@ export interface ListenerFeedOptions {
 const DEBOUNCE_MS = 1_000;
 /** How often the clock is compared with the plan. */
 const SLOT_CHECK_MS = 5_000;
+/** The programme is recomputed at least this often (and at its boundaries). */
+const PROGRAMME_CHECK_MS = 30_000;
 /** Schedule rules are refetched this often… */
 const RULES_MAX_AGE_MS = 5 * 60_000;
 /** …and after a change event, if older than this. */
@@ -102,7 +133,7 @@ const GUIDE_MAX_AGE_MS = 5 * 60_000;
 /** …and after a change event that may concern it, if older than this (hearts
  *  arrive as edits too, and must not refetch the guide one by one). */
 const GUIDE_MIN_AGE_MS = 10_000;
-/** Back-off when eve refuses the socket handshake. */
+/** Back-off when blyxa refuses the socket handshake. */
 const SOCKET_RETRY_MS = [5_000, 15_000, 60_000];
 
 /** Pick this show's rows out of the two exports. */
@@ -130,12 +161,24 @@ export function selectFeedback(
 }
 
 export class ListenerFeed {
-  private readonly session: EveSession;
+  private readonly session: BlyxaSession;
   private readonly base: string;
   private rules: ScheduleRule[] = [];
   private rulesAt = 0;
   private rulesStale = false;
-  private slot: Slot | null = null;
+  private slot: Airing | null = null;
+  /** The `episodes` export as last read (yesterday to tomorrow), and when. */
+  private episodes: EpisodeRow[] = [];
+  private episodesAt = 0;
+  private programme: ProgrammeStatus = {
+    state: 'pending',
+    now: null,
+    next: null,
+    episodeTitle: null,
+    rulesAt: null,
+  };
+  private lastProgramme = '';
+  private boundaryTimer: NodeJS.Timeout | null = null;
   private state: ListenerStatus = {
     show: null,
     pinned: false,
@@ -150,12 +193,17 @@ export class ListenerFeed {
   private guideFor = '';
   private guideAt = 0;
   private guideStale = false;
-  /** After eve answered the guide with an error: not before then. */
+  /** After blyxa answered the guide with an error: not before then. */
   private guideRetryAt = 0;
   private guideWarned = false;
   private lastSent = '';
   private socket: SocketLike | null = null;
   private socketRetry = 0;
+  /** Why the last token for the socket's handshake could not be had (blyxa
+   *  refused the sign-in or was unreachable); null when it was handed one. */
+  private socketTokenError: Error | null = null;
+  /** The last refusal logged, so a retry every minute does not repeat it. */
+  private socketWarned: string | null = null;
   private timers: NodeJS.Timeout[] = [];
   private debounce: NodeJS.Timeout | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
@@ -164,7 +212,7 @@ export class ListenerFeed {
   private stopped = false;
 
   constructor(private opts: ListenerFeedOptions) {
-    this.session = new EveSession({
+    this.session = new BlyxaSession({
       url: opts.cfg.url,
       username: opts.cfg.username,
       password: opts.cfg.password,
@@ -178,11 +226,28 @@ export class ListenerFeed {
     return this.state;
   }
 
+  /** What is on now and next, for every page. */
+  programmeStatus(): ProgrammeStatus {
+    return this.programme;
+  }
+
+  /**
+   * The show a recording that starts on air at `atMs` belongs to: the live
+   * airing then, else one that begins within 30 minutes; null without one
+   * (or before the rules arrived). Its episode when blyxa served one.
+   */
+  recordingShow(atMs: number): RecordingShow | null {
+    const airing = recordingShowAt(this.rules, atMs);
+    if (!airing) return null;
+    const ep = pickEpisode(this.episodes, airing.slug, airing, atMs);
+    return { airing, episode: ep ? { id: ep.id, title: ep.title } : null };
+  }
+
   start(): void {
     this.stopped = false;
     const { cfg, log } = this.opts;
     log.info(
-      `listener feedback from ${this.session.url} (${cfg.app})` +
+      `blyxa: programme and listener feedback from ${this.session.url} (${cfg.app})` +
         (cfg.show ? `, show pinned to "${cfg.show}"` : ', show from the schedule')
     );
     void this.refresh();
@@ -192,6 +257,7 @@ export class ListenerFeed {
       this.timers.push(t);
     };
     every(SLOT_CHECK_MS, () => this.checkSlot());
+    every(PROGRAMME_CHECK_MS, () => this.updateProgramme());
     every(cfg.pollSeconds * 1000, () => this.request());
     const make = this.opts.socket === undefined ? defaultSocket : this.opts.socket;
     if (make) this.openSocket(make);
@@ -203,6 +269,8 @@ export class ListenerFeed {
     this.timers = [];
     if (this.debounce) clearTimeout(this.debounce);
     if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.boundaryTimer) clearTimeout(this.boundaryTimer);
+    this.boundaryTimer = null;
     this.socket?.disconnect();
     this.socket = null;
   }
@@ -239,14 +307,23 @@ export class ListenerFeed {
     const { log } = this.opts;
     const socket = make(this.session.url, (cb) => {
       this.session.token().then(
-        (token) => cb({ token }),
-        () => cb({})
+        (token) => {
+          this.socketTokenError = null;
+          cb({ token });
+        },
+        (err: unknown) => {
+          // Without a token blyxa answers "No token"; the reason worth
+          // telling is why there is none.
+          this.socketTokenError = err instanceof Error ? err : new Error(String(err));
+          cb({});
+        }
       );
     });
     this.socket = socket;
     socket.on('connect', () => {
       this.socketRetry = 0;
-      log.info('eve: listening for changes');
+      this.socketWarned = null;
+      log.info('blyxa: listening for changes');
       // Whatever happened while the socket was down was not announced.
       this.request();
     });
@@ -275,11 +352,19 @@ export class ListenerFeed {
     }) as never);
     socket.on('connect_error', ((err: Error) => {
       if (socket.active) return; // a network error: socket.io retries by itself
-      // eve refused the handshake (token expired or revoked): renew the token
+      // blyxa refused the handshake (token expired or revoked): renew the token
       // and knock again, slower each time.
       this.session.invalidate();
       const ms = SOCKET_RETRY_MS[Math.min(this.socketRetry++, SOCKET_RETRY_MS.length - 1)];
-      log.warn(`eve socket refused (${err?.message ?? 'unknown'}); retrying in ${ms / 1000} s`);
+      const why = this.socketTokenError
+        ? `no sign-in: ${this.socketTokenError.message}`
+        : (err?.message ?? 'unknown');
+      // Said once per reason: a sign-in refused for hours is one line, not
+      // one a minute.
+      if (why !== this.socketWarned) {
+        this.socketWarned = why;
+        log.warn(`blyxa socket refused (${why}); retrying every ${ms / 1000} s or less`);
+      }
       this.retryTimer = setTimeout(() => {
         this.retryTimer = null;
         if (!this.stopped) socket.connect();
@@ -293,11 +378,50 @@ export class ListenerFeed {
     if (this.pickSlot()) void this.refresh();
   }
 
+  /**
+   * Recompute now and next against the clock and push them when they
+   * changed. A timer waits for the next airing boundary, so the page turns
+   * over on the hour rather than up to 30 s late.
+   */
+  private updateProgramme(): void {
+    if (this.stopped) return;
+    const t = this.opts.clock();
+    const p = programmeOf(this.rules, t);
+    const live = p.now && !p.now.isRepeat ? p.now : null;
+    const ep = live ? pickEpisode(this.episodes, live.slug, live, t) : null;
+    const state: ProgrammeStatus['state'] =
+      this.state.state === 'connecting' ? 'pending' : this.state.state;
+    this.programme = {
+      state,
+      now: toProgrammeAiring(p.now),
+      next: toProgrammeAiring(p.next),
+      episodeTitle: ep?.title || null,
+      rulesAt: this.rulesAt || null,
+    };
+    if (this.boundaryTimer) clearTimeout(this.boundaryTimer);
+    this.boundaryTimer = null;
+    const at = nextBoundary(p);
+    if (at !== null && at - t < PROGRAMME_CHECK_MS) {
+      this.boundaryTimer = setTimeout(
+        () => {
+          this.boundaryTimer = null;
+          this.updateProgramme();
+        },
+        Math.max(0, at - t) + 50
+      );
+      this.boundaryTimer.unref?.();
+    }
+    const json = JSON.stringify(this.programme);
+    if (json === this.lastProgramme) return;
+    this.lastProgramme = json;
+    this.opts.onProgramme?.(this.programme);
+  }
+
   /** Re-read the plan against the clock; true when the show changed. */
   private pickSlot(): boolean {
     const now = this.opts.clock();
     const pinned = this.opts.cfg.show;
-    let slot = slotAt(this.rules, now);
+    let slot = liveAt(this.rules, now);
     if (pinned && slot?.slug !== pinned) slot = null;
     const show: ListenerShow | null = slot
       ? { slug: slot.slug, name: slot.name, startMs: slot.startMs, endMs: slot.endMs }
@@ -327,19 +451,21 @@ export class ListenerFeed {
     const t = Date.now();
     const age = t - this.rulesAt;
     if (age > RULES_MAX_AGE_MS || (this.rulesStale && age > RULES_MIN_AGE_MS)) {
-      const doc = (await this.session.get(`${this.base}/schedule-rules`)) as { rows?: unknown };
-      this.rules = parseRules(doc?.rows);
+      const rows = await this.session.exportRows(this.opts.cfg.app, 'schedule-rules');
+      this.rules = parseRules(rows);
       this.rulesAt = t;
       this.rulesStale = false;
     }
     this.pickSlot();
     const show = this.state.show;
     if (!show) {
+      // A recording armed a few minutes early wants the coming episode.
+      if (recordingShowAt(this.rules, this.opts.clock())) await this.fetchEpisodes();
       this.update({ state: 'ok', updatedMs: Date.now() });
       return;
     }
     // From the start of the slot on air; a pinned show off the plan gets
-    // eve's default window (yesterday and today).
+    // blyxa's default window (yesterday and today).
     const since = this.slot
       ? `?since=${encodeURIComponent(new Date(this.slot.startMs).toISOString())}`
       : '';
@@ -359,7 +485,7 @@ export class ListenerFeed {
 
   /**
    * The episode of the broadcast on air, when it is due. Never throws: the
-   * guide is an extra, and an eve without its exports (or one that fails on
+   * guide is an extra, and a blyxa without its exports (or one that fails on
    * them) must not turn the listener feedback into "unreachable".
    */
   private async fetchGuide(show: ListenerShow): Promise<void> {
@@ -377,6 +503,8 @@ export class ListenerFeed {
       this.state.show?.slug === show.slug && this.state.show.startMs === show.startMs;
     try {
       const rows = parseEpisodes(await this.session.get(`${this.base}/episodes`));
+      this.episodes = rows;
+      this.episodesAt = Date.now();
       const slot = this.slot && this.slot.slug === show.slug ? this.slot : null;
       const ep = pickEpisode(rows, show.slug, slot, this.opts.clock());
       let guide: EpisodeGuide | null = null;
@@ -392,24 +520,37 @@ export class ListenerFeed {
       this.guideRetryAt = 0;
       if (current()) this.update({ episode: guide, guide: guide ? 'ok' : 'none' });
     } catch (err) {
-      // No answer: again with the next fetch. An answer (an eve without these
+      // No answer: again with the next fetch. An answer (a blyxa without these
       // exports, or one refusing them): again in a few minutes.
-      const answered = err instanceof EveError && err.status !== undefined;
+      const answered = err instanceof BlyxaError && err.status !== undefined;
       this.guideAt = answered ? Date.now() : 0;
       this.guideRetryAt = answered ? Date.now() + GUIDE_MAX_AGE_MS : 0;
       if (!this.guideWarned) {
         this.guideWarned = true;
-        this.opts.log.warn(`eve: no episode guide (${(err as Error).message})`);
+        this.opts.log.warn(`blyxa: no episode guide (${(err as Error).message})`);
       }
       if (current()) this.update({ guide: 'unavailable' });
     }
   }
 
+  /** The `episodes` export alone, when older than the guide's maximum age —
+   *  for a recording armed before its show. Never throws. */
+  private async fetchEpisodes(): Promise<void> {
+    const t = Date.now();
+    if (t - this.episodesAt <= GUIDE_MAX_AGE_MS || t < this.guideRetryAt) return;
+    this.episodesAt = t;
+    try {
+      this.episodes = parseEpisodes(await this.session.get(`${this.base}/episodes`));
+    } catch {
+      // A blyxa without the export: the recording is named by its show alone.
+    }
+  }
+
   private failed(err: unknown): void {
-    const kind = err instanceof EveError ? err.kind : 'offline';
+    const kind = err instanceof BlyxaError ? err.kind : 'offline';
     if (kind !== this.state.state) {
       this.opts.log.warn(
-        `eve ${kind === 'denied' ? 'refused access' : 'unreachable'}: ${(err as Error).message}`
+        `blyxa ${kind === 'denied' ? 'refused access' : 'unreachable'}: ${(err as Error).message}`
       );
     }
     this.update({ state: kind });
@@ -419,8 +560,11 @@ export class ListenerFeed {
     const prev = this.state.state;
     this.state = { ...this.state, ...patch };
     if (prev !== 'ok' && this.state.state === 'ok' && prev !== 'connecting') {
-      this.opts.log.info('eve reachable again');
+      this.opts.log.info('blyxa reachable again');
     }
+    // The programme's state follows the connection, and a new episode may
+    // have brought its title.
+    this.updateProgramme();
     // Only a change the page can see is sent (updatedMs alone is not one).
     const { updatedMs: _t, ...visible } = this.state;
     const json = JSON.stringify(visible);

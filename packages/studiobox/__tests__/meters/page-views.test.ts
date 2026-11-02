@@ -316,3 +316,111 @@ describe('techBack', () => {
     expect(d.added).toHaveLength(0);
   });
 });
+
+describe('programme — the show on air and the next one (all views)', () => {
+  const H = 3_600_000;
+  // Formatting is the page's business (server zone); here hours since 0.
+  const hm = (ms: number) => `${String(Math.floor(ms / H) % 24).padStart(2, '0')}:00`;
+  const day = (ms: number) => (ms < 24 * H ? 'Mi.' : 'Do.');
+  const airing = (name: string, startH: number, endH: number, repeat = false) => ({
+    slug: name.toLowerCase(),
+    name,
+    caption: null,
+    startMs: startH * H,
+    endMs: endH * H,
+    repeat,
+  });
+  const status = (over: Record<string, unknown> = {}) => ({
+    state: 'ok',
+    now: airing('Wochenmarkt', 18, 19),
+    next: airing('Stadtgeflüster', 19, 20),
+    episodeTitle: null,
+    rulesAt: 17 * H,
+    ...over,
+  });
+
+  it('says nothing on a box without blyxa', () => {
+    expect(SB.programme(null, 18.5 * H, hm, day)).toBeNull();
+  });
+
+  it('names now with its end and the time left, and what comes next', () => {
+    expect(SB.programme(status({ episodeTitle: 'Stadtbäume' }), 18.5 * H, hm, day)).toEqual({
+      name: 'Wochenmarkt',
+      now: 'Jetzt: Wochenmarkt bis 19:00',
+      episode: 'Stadtbäume',
+      until: 'bis 19:00',
+      left: 'noch 30 min',
+      next: 'Danach: Stadtgeflüster ab 19:00',
+      note: '',
+      warn: false,
+    });
+  });
+
+  it('counts down calmly: hours and minutes, minutes, seconds in the last minute', () => {
+    const long = status({ now: airing('Nacht', 0, 6) });
+    expect(SB.programme(long, 1.5 * H, hm, day).left).toBe('noch 4 h 30 min');
+    expect(SB.programme(status(), 19 * H - 61_000, hm, day).left).toBe('noch 2 min');
+    expect(SB.programme(status(), 19 * H - 42_000, hm, day).left).toBe('noch 42 s');
+  });
+
+  it('flags a repeat and keeps the episode title to live airings', () => {
+    const v = SB.programme(
+      status({ now: airing('Wochenmarkt', 18, 19, true), episodeTitle: 'X' }),
+      18.5 * H,
+      hm,
+      day
+    );
+    expect(v.now).toBe('Jetzt: Wochenmarkt (Wdh.) bis 19:00');
+    expect(v.episode).toBe('');
+  });
+
+  it('says "Kein Sendeplatz" in a gap, and the day of a next show on another day', () => {
+    const v = SB.programme(
+      status({ now: null, next: airing('Frühschicht', 30, 33) }),
+      22 * H,
+      hm,
+      day
+    );
+    expect(v).toMatchObject({
+      name: null,
+      now: 'Kein Sendeplatz',
+      left: '',
+      next: 'Danach: Frühschicht ab Do. 06:00',
+    });
+  });
+
+  it('says it is loading before the plan arrived', () => {
+    expect(
+      SB.programme(status({ state: 'pending', now: null, next: null }), 0, hm, day)
+    ).toMatchObject({
+      now: 'Sendeplan wird geladen …',
+      next: '',
+    });
+  });
+
+  it('keeps the last plan when blyxa is away, and says since when', () => {
+    expect(SB.programme(status({ state: 'offline' }), 18.5 * H, hm, day)).toMatchObject({
+      now: 'Jetzt: Wochenmarkt bis 19:00',
+      note: 'Sendeplan nicht erreichbar – Stand 17:00',
+      warn: true,
+    });
+    expect(SB.programme(status({ state: 'denied' }), 18.5 * H, hm, day).note).toBe(
+      'Sendeplan: Anmeldung abgelehnt'
+    );
+  });
+
+  it('read one air delay behind (spectator), a status that turned over already says only what comes', () => {
+    // On Sendezeit Stadtgeflüster began; listeners still hear the last 10 s of Wochenmarkt.
+    const turned = status({ now: airing('Stadtgeflüster', 19, 20), next: airing('Nacht', 20, 21) });
+    expect(SB.programme(turned, 19 * H - 10_000, hm, day)).toMatchObject({
+      name: null,
+      now: '',
+      next: 'Danach: Stadtgeflüster ab 19:00',
+    });
+    // …and the old status read past its end (the push is on its way) moves on by itself.
+    expect(SB.programme(status(), 19 * H + 1000, hm, day)).toMatchObject({
+      name: 'Stadtgeflüster',
+      next: '',
+    });
+  });
+});

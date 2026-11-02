@@ -2,11 +2,13 @@
 
 **Written:** 2026-09-30 · **Updated:** 2026-10-02 (audit, see section 3),
 2026-10-06 (beginner-friendly, M1b; remote output and listening, M1c;
-internal mic, M2.13) ·
+internal mic, M2.13), 2026-10-28 (eve is now called **blyxa**; the programme now
+and next on every view, show-aware recordings, `doctor` checks blyxa —
+M1.16, M1.20, open point 13) ·
 **First target:** the live session in the week of
 2026-10-05 · **Basis:** `docs/analysis/studiobox-audit-2026-09-29.md`, the
 code on branch `studiobox`, a first run on the test rig and the station's
-signal chain as documented in eve (the station app's technical notes).
+signal chain as documented in blyxa (the station app's technical notes).
 
 The design rules for all screens are in
 [design-guidelines.md](design-guidelines.md). Decisions taken so far are in
@@ -32,7 +34,7 @@ section 6.
 
 ### Where the output goes
 
-From the station's Sendetechnik notes in eve:
+From the station's Sendetechnik notes in blyxa:
 
 ```
             headphones ◄─ Flow 8 (direct mics + music return from studiobox)
@@ -207,8 +209,8 @@ Two things the hardware will decide:
 
 Checked on the rig the day before the freeze. Typecheck and the 46 suites
 (444 tests) are green. A fresh clone of `main` installs
-(`yarn install --frozen-lockfile`), builds and runs `doctor`. The eve adapter
-ran against eve dev: read-only login, `schedule-rules`, `listener-comments`,
+(`yarn install --frozen-lockfile`), builds and runs `doctor`. The blyxa adapter
+ran against blyxa dev: read-only login, `schedule-rules`, `listener-comments`,
 `listener-hearts`, `episodes` and the change socket all answered, and the show
 on air was picked from the plan. No correctness bug turned up in the DSP core,
 the air FIFO or the role allowlist.
@@ -217,21 +219,21 @@ What it did find, and the item that takes it up (section 5):
 
 | Finding                                                                                                                                                                        | Taken up in          |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------- |
-| GitHub is behind: `main` was 28 commits ahead of `origin/main`, and the commits with M1 and eve are on neither remote branch                                                   | M1.15                |
-| The eve feed works but is off in every config (no `listeners` block in the rig config or the session preset); the only eve known is dev on the desktop                         | M1.16, open point 12 |
-| The episode guide was never seen with data (eve dev has no episode from yesterday to tomorrow); `episode-topics` / `episode-questions` are covered by tests only               | M1.16                |
+| GitHub is behind: `main` was 28 commits ahead of `origin/main`, and the commits with M1 and blyxa are on neither remote branch                                                 | M1.15                |
+| The blyxa feed works but is off in every config (no `listeners` block, now `blyxa`, in the rig config or the session preset); the only blyxa known is dev on the desktop       | M1.16, open point 12 |
+| The episode guide was never seen with data (blyxa dev has no episode from yesterday to tomorrow); `episode-topics` / `episode-questions` are covered by tests only             | M1.16                |
 | Role tokens are new at every start (the preset does not pin `meters.roles.tokens`): after a restart every tablet is a read-only spectator until it gets the new link           | M1.17                |
 | ~~No QR codes~~ — done: ⋮ → "Geräte verbinden" shows a QR code per role and per guest mic (`/connect`, technician only)                                                        | M1.18                |
 | Nothing audible is verified: the music return was never listened to, and no Einmessen ran with voices (there is no `session-state.json` on the rig)                            | Rehearsal            |
 | In the headphones the music ducks about 0.3 s after the first word (the return's 300 ms buffer); on air it ducks ahead of the speech                                           | Rehearsal            |
 | A lost Flow 8 is not said on the page — the meters just freeze (a lost output card is, since `monitorFault` / `musicReturnFault`)                                              | M1.19                |
-| `doctor` does not check eve, and the address for the tablets is the first non-internal IPv4, which on a machine with Docker or a VPN can be a bridge                           | M1.20                |
+| `doctor` does not check blyxa, and the address for the tablets is the first non-internal IPv4, which on a machine with Docker or a VPN can be a bridge                         | M1.20                |
 | The README still describes the "Phase 1 scaffold" and recommends `hw:` where the code needs `plughw:`; `scripts/studiobox.service` is the Pi's playout unit (`MemoryMax=300M`) | M1.21                |
 | Sound cards are not found by themselves: device names are typed into the YAML                                                                                                  | M2.11                |
 | The capture card clocks everything: file player, bed, scheduler, recorders and return advance only on capture blocks, so they stop with the Flow 8                             | M2.8                 |
 | A crash loses the queue, the recording's arming and the tokens; there is no `uncaughtException` handler                                                                        | M2.2, M2.9           |
 | One Node thread does DSP, web and file work; the scheduler's rescan reads folders synchronously (`FileDirs.entries`), which can stall audio on a slow share                    | M2.10                |
-| Unknown config keys are ignored: `listeners.enable: true` just leaves the feature off                                                                                          | M2.12                |
+| Unknown config keys are ignored: `blyxa.enable: true` just leaves the feature off                                                                                              | M2.12                |
 | Plain HTTP with the tokens in the URL, and no Origin check on the WebSocket                                                                                                    | M2.6                 |
 | `server.ts` is 2 323 lines, about 1 900 of them the page as a template string                                                                                                  | M2.1                 |
 
@@ -393,20 +395,26 @@ Found the day before the freeze (section 3, "Audit of 2026-10-02"). 15–17 are
 housekeeping and configuration and go in before the rehearsal; 18–21 are
 should-items, each with a fallback.
 
-15. **Push.** The commits with M1 and eve exist only on the desktop.
+15. **Push.** The commits with M1 and blyxa exist only on the desktop.
     _Done when:_ a fresh clone from GitHub on the session machine builds and
     `doctor` runs there.
-16. **eve in the session config.** Add a `listeners` block to
-    `config/studiobox.flow8-session.example.yaml` (off, marked ADAPT) and
-    switch it on in the session's `studiobox.yaml`: the URL of an eve the
-    session machine reaches (open point 12), the `studiodevice` account, the
-    password through `STUDIOBOX_EVE_PASSWORD`. For the rehearsal pin the show
-    (`show: <slug>`) — outside its slot the plan has another show on air —
-    and take the pin out for the broadcast.
+16. **blyxa in the session config.** **Preset done 2026-10-28:**
+    `config/studiobox.flow8-session.example.yaml` has a `blyxa` block (off,
+    URL marked ADAPT, app `radioz-programm`, account `studiobox`, password
+    through `STUDIOBOX_BLYXA_PASSWORD`). The block was `listeners` until
+    then; an old `listeners:` block now stops the load with a message that
+    names `blyxa:`. With it on, every view shows the show on air and the next
+    one (computed on the box from the programme app's schedule rules, the
+    same expansion as the website's, `@freieradios/programme`), and a
+    recording knows its show (file name, tags, `.multitrack.json`).
+    Still to do: switch it on in the session's `studiobox.yaml`, with the URL
+    of a blyxa the session machine reaches (open point 12). For the rehearsal
+    pin the show (`show: <slug>`; pins the feedback and the guide only, the
+    programme line stays the plan's) and take the pin out for the broadcast.
     _Done when:_ in the rehearsal the host tablet shows the episode prepared
-    in eve with its topics and questions, and a heart sent from eve's public
-    page raises the count within a few seconds.
-    _Fallback:_ `listeners` stays off; the host reads eve on a second device.
+    in blyxa with its topics and questions, and a heart sent from blyxa's
+    public page raises the count within a few seconds.
+    _Fallback:_ `blyxa` stays off; the host reads blyxa on a second device.
 17. **Role tokens that survive a restart.** Pin `meters.roles.tokens`
     (`tech`, `host`, `guest`) in the session's `studiobox.yaml`; the loader
     takes them already. Generated once and kept is M2.2.
@@ -433,12 +441,14 @@ should-items, each with a fallback.
     _Done when:_ pulling the Flow 8 is said on both layouts within 2 s
     (pipeline test and page test).
     _Fallback:_ frozen meters and the log.
-20. **`doctor`: eve and the address.** With `listeners.enabled`: reach the
-    URL, sign in, ask for the exports — a refused login fails, missing episode
-    exports warn. The address for the tablets from the interface with the
+20. **`doctor`: blyxa and the address.** **blyxa done 2026-10-28**
+    (`blyxaChecks` in `src/doctor.ts`, the `Env` has a `fetch`): with
+    `blyxa.enabled` it signs in, reads `schedule-rules` (count, the show on
+    now and next) and `episodes` — a refused login or export and an app
+    without the export fail, an unreachable blyxa and a missing episode guide
+    warn. Still open: the address for the tablets from the interface with the
     default route (or a `meters.publicUrl` in the YAML) instead of the first
-    non-internal IPv4. Entry: `src/doctor.ts` (the `Env` gets a `fetch`),
-    `src/listeners/eve-session.ts`, `lanAddress` in `src/meters/server.ts`.
+    non-internal IPv4. Entry: `lanAddress` in `src/meters/server.ts`.
     _Fallback:_ open the page and read the panel's state line; type the
     address by hand.
 21. **Install notes for the session machine.** In
@@ -503,7 +513,7 @@ account.
    - **Vor der Sendung**, a checklist in the order of a setup, every step
      with its state and the next one marked (JETZT): devices found (the
      `doctor` checks, live), the Flow 8 gains (the Einmessen advice),
-     Einmessen, test tone to the desk, Geräte verbinden (QR codes), eve
+     Einmessen, test tone to the desk, Geräte verbinden (QR codes), blyxa
      connected, recording armed. A beginner works down the list and is done.
    - **Pegel**: music on air (1), music in the headphones (`returnGain`),
      bed level, host priority (`priorityDepth`), duck depth; each with a
@@ -514,7 +524,7 @@ account.
      faults.
    - **Konfiguration** (read-only): what comes from the YAML and needs a
      restart to change (devices, air delay, look-ahead, folders, roles,
-     eve), with the file's path, so nobody searches for why a value cannot
+     blyxa), with the file's path, so nobody searches for why a value cannot
      be changed here.
 
    The difference between a live setting (kept in `session-state.json`,
@@ -730,7 +740,7 @@ Items:
     one output card plugged in, the session preset starts without a device
     name being edited.
 12. **Config typos are reported.** Unknown keys warn at load
-    (`listeners.enable: true` today just leaves the feature off). Entry:
+    (`blyxa.enable: true` today just leaves the feature off). Entry:
     `src/config/load.ts`.
     _Done when:_ a config with a misspelt key produces a warning that names
     it.
@@ -866,13 +876,13 @@ Still open:
 11. **Roles on the test rig** are off (`meters.roles.enabled: false` in
     `studiobox.local.yaml`) so `http://localhost:4445` keeps working; the
     session preset has them on.
-12. **Which eve does the session machine talk to?** Only eve dev on the
-    desktop (`http://localhost:3000`) is known. The session needs an eve the
+12. **Which blyxa does the session machine talk to?** Only blyxa dev on the
+    desktop (`http://localhost:3000`) is known. The session needs a blyxa the
     machine reaches from the venue's Wi-Fi, with the station app's exports and a
     `studiodevice` account, and its public page reachable for the listeners
     (M1.16).
-13. **Do guests and spectators see the show from eve?** Today the show, the
-    episode and the comments go to host and technician only; a guest sees
-    their mic, the running track and the time left. The show's name on the
-    guest and spectator views would be harmless; the comments stay with the
-    operators.
+13. **Do guests and spectators see the show from blyxa?** **Answered
+    2026-10-28:** yes, the programme — the show on air (repeats marked) and
+    the next one — goes to every view as `{type:'programme'}`; the guest view
+    shows it in its footer, the spectator view under the running track. The
+    episode guide and the comments stay with the operators.

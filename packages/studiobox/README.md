@@ -32,6 +32,14 @@ mics, optional music pairs, any class-compliant device. Per-mic DSP defaults
 come from named **profiles** in `config/profiles.yaml` and can be overridden
 per channel.
 
+Optional: the `blyxa` block connects the box to blyxa, the station's
+database (read-only device account; password via `STUDIOBOX_BLYXA_PASSWORD`;
+`app` is the programme app, e.g. `radioz-programm`). Every view then shows the
+show on air and the next one — computed on the box from the schedule rules by
+`@freieradios/programme` against Sendezeit — recordings are named and tagged
+by their show, and the host gets listener feedback and the episode guide.
+`studiobox doctor` checks the sign-in and the rules.
+
 > Find the multichannel capture device with `arecord -l`. Use the raw
 > multichannel device (`hw:CARD=FLOW8`), **not** the `*.analog-stereo`
 > PulseAudio node — that one only carries the 2-channel main mix. On PipeWire,

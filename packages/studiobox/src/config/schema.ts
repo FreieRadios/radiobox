@@ -342,6 +342,10 @@ export interface MetersConfig {
   logo?: string;
   /** What the logo says to a screen reader (default "studiobox"). */
   logoAlt?: string;
+  /** Port of the box's health page (the kiosk screen, `station/bin/health.js`)
+   *  on the same host; the technician's menu links it. Unset = no link. On a
+   *  station box `prestart.js` sets it from HEALTH_ENABLED / HEALTH_PORT. */
+  healthPort?: number;
 }
 
 /** One browsable folder exposed by the file player. The meters page shows a
@@ -468,23 +472,27 @@ export interface FilePlayerConfig {
   processing: ChannelProcessing;
 }
 
-/** Listener feedback from eve (the station's database): the comments a
- *  moderator released for the show on air and its heart count, shown to the
- *  host on the operators' page. studiobox signs in as a read-only device
- *  account and writes nothing to eve; moderation happens in eve. */
-export interface ListenersConfig {
+/** The connection to blyxa, the station's database: the programme (what is
+ *  on now and next, from the schedule rules), listener feedback for the show
+ *  on air (the comments a moderator released and its heart count), the
+ *  episode guide, and the show a recording belongs to. studiobox signs in as
+ *  a read-only device account and writes nothing to blyxa; moderation happens
+ *  there. */
+export interface BlyxaConfig {
   enabled: boolean;
-  /** eve's API, e.g. `https://eve.example.org` (Socket.IO on the same host). */
+  /** blyxa's API, e.g. `https://blyxa.example.org` (Socket.IO on the same host). */
   url: string;
-  /** The eve app the exports belong to (`/exports/<app>/…`). */
+  /** The programme app the exports belong to (`/exports/<app>/…`), e.g.
+   *  `radioz-programm`. Required: there is no sensible default. */
   app: string;
   username: string;
-  /** From the YAML, or the `STUDIOBOX_EVE_PASSWORD` environment variable. */
+  /** From the YAML, or the `STUDIOBOX_BLYXA_PASSWORD` environment variable. */
   password: string;
   /** Fallback poll when the change socket is down, seconds (30–300). */
   pollSeconds: number;
-  /** Pin a show slug instead of reading it from the schedule and the clock —
-   *  for a rehearsal outside the show's slot. Unset in a real session. */
+  /** Pin a show slug for the feedback and the guide instead of reading it
+   *  from the schedule and the clock — for a rehearsal outside the show's
+   *  slot. Unset in a real session. The programme display is never pinned. */
   show?: string;
 }
 
@@ -525,7 +533,7 @@ export interface StudioboxConfig {
   output: OutputConfig;
   meters: MetersConfig;
   filePlayer?: FilePlayerConfig;
-  listeners: ListenersConfig;
+  blyxa: BlyxaConfig;
   /** Where live settings (setup-assistant results, trims) are kept between
    *  restarts. Never the YAML: that stays the hand-written baseline. */
   stateFile: string;

@@ -32,6 +32,34 @@ export interface RecordingStart {
   startMs?: number;
   /** Vorbis comments (TITLE, DATE, ...) written into the file. */
   tags?: Record<string, string>;
+  /** The show the recording belongs to, as a file-name part (`fileSlug`);
+   *  empty or absent: none. */
+  slug?: string;
+}
+
+/** A show's slug (or name) as a safe file-name part: lower case, umlauts
+ *  spelt out, anything else a dash; empty when nothing is left. */
+export function fileSlug(raw: string): string {
+  const spelt = raw
+    .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '');
+  return spelt
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60)
+    .replace(/-+$/, '');
+}
+
+/** The name every file of one recording shares, before its suffixes
+ *  (`.flac`, `.multitrack.flac`, `.wort.flac`, `.multitrack.json`, …):
+ *  `studiobox-<stamp>` or, with a show, `studiobox-<stamp>-<slug>`. */
+export function recordingBase(startMs: number, slug = ''): string {
+  return `studiobox-${stamp(startMs)}${slug ? `-${slug}` : ''}`;
 }
 
 /** `YYYYMMDD-HHMMSS` in the server's time zone — the same shape the
@@ -127,12 +155,15 @@ export class Recorder extends EventEmitter {
         '1',
         '-reset_timestamps',
         '1',
-        path.join(this.backup.dir, `studiobox-%Y%m%d-%H%M%S${this.suffix}.flac`)
+        path.join(
+          this.backup.dir,
+          `studiobox-%Y%m%d-%H%M%S${start.slug ? `-${start.slug}` : ''}${this.suffix}.flac`
+        )
       );
     } else {
       this.file = path.join(
         this.backup.dir,
-        `studiobox-${stamp(start.startMs ?? Date.now())}${this.suffix}.flac`
+        `${recordingBase(start.startMs ?? Date.now(), start.slug)}${this.suffix}.flac`
       );
       a.push('-f', 'flac', '-y', this.file);
     }

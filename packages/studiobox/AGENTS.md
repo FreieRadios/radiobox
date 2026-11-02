@@ -64,8 +64,10 @@ Live meters: `http://localhost:4445`.
 - Live-mode blocks beyond the channel map, all documented in the example:
   `lookahead`, `airDelay`, `automix.priority`, `output.multitrack`,
   `output.return` (music return), `meters.roles`, `filePlayer.bed`,
-  `stateFile`, `listeners` (listener feedback and the episode guide from eve,
-  both modes), `autoTrim` (Auto-Pegel), `output.backup.autoArm`,
+  `stateFile`, `blyxa` (the connection to blyxa, the station's database:
+  programme now/next, show-aware recordings, listener feedback and the
+  episode guide; both modes; was `listeners` — an old block fails the load
+  with a pointer to `blyxa:`), `autoTrim` (Auto-Pegel), `output.backup.autoArm`,
   `output.musicFree` and `filePlayer.dirs[].musicFree`.
   `config/studiobox.flow8-session.example.yaml` is the preset for a talk
   session (4 mics, MAYA22 out, return, multitrack, roles, bed).
@@ -202,10 +204,13 @@ arming of the duck), `limiter`, `loudness` (BS.1770), `envelope`,
 (`measure` = the arithmetic, `session` = the state machine, `state` = the
 persisted live settings); config in `src/config/`; web views in `src/meters/`
 (`server.ts`, `roles.ts`, `public/`); preflight in `src/doctor.ts`;
-listener feedback and the episode guide from eve in `src/listeners/`
-(`schedule-rules` = which show is on air, `eve-session` = the read-only login,
-`feed` = fetch, socket, poll, `episode` = which episode and its guide,
-`markdown` = the guide's text as escaped HTML);
+the blyxa connection in `src/listeners/` (`feed` = `ListenerFeed`: login,
+fetch, socket, poll, pushes; `programme` = now/next and the show of a
+recording, from the rules; `episode` = which episode and its guide,
+`markdown` = the guide's text as escaped HTML) — the login (`BlyxaSession`),
+the rule parser and the grid expansion come from the workspace package
+`@freieradios/programme` (`packages/programme`, shared with radiobox's
+autopilot; read-only here — report bugs there);
 orchestration in `src/pipeline.ts` (live) and `src/playout.ts` (playout-only).
 
 ### Gotchas when editing DSP
@@ -356,25 +361,71 @@ what the page is (a remote control; closing it doesn't stop the show), folders,
 the queue's arm-then-play rule, Vorhören/Reinhören, filename-timestamp
 scheduling, and the recorder/stream/monitor and metering sections, which are
 marked `.liveonly` and hidden via `body.playout` (set from `channels: []`) so a
-playout-only box never describes controls it doesn't have. Keep it in sync when
+playout-only box never describes controls it doesn't have; the blyxa sections
+(Sendeplan, Sendung, Hörer:innen) are `.lisonly`, shown once a `listeners`
+status arrived. Keep it in sync when
 operator-facing behaviour changes — it is the only user documentation the
 operators see.
 
-**Hörer:innen** — listener feedback from eve (`listeners` in the YAML, off by
-default; `src/listeners/`). Listeners send comments and hearts to a show from
-eve's public page; a comment waits in eve until somebody who is _not_ at the
-microphone releases it (moderation lives in eve, never here). studiobox signs
-in as a read-only `studiodevice` account (`EveSession`: 15-min token, single-use
-refresh token, sign in again on `invalid-session`) and only ever GETs three
-exports of the eve app: `schedule-rules`, `listener-comments` (released only)
-and `listener-hearts` (a count per show). **The show on air comes from
-studiobox's clock** — Sendezeit in live mode, the wall clock in playout — read
-against the schedule rules (`slotAt`: weekday/start hour/duration, weeks of
-the month incl. `-1` = last, months, `overrides` beats the regular show,
-slots running past midnight; repeats are _not_ slots, a rerun has nobody at
-the mic), and both feedback exports are asked with `?since=<slot start>`, so
-the screen starts empty at every broadcast. `show:` pins a slug for a
-rehearsal outside the slot. Changes arrive over eve's Socket.IO
+**blyxa** (was "eve") — the station's database; `blyxa` in the YAML (off by
+default; `url`, `app` = the programme app, required, e.g. `radioz-programm`,
+`username`, `password` or `STUDIOBOX_BLYXA_PASSWORD`, `pollSeconds`, `show`).
+studiobox signs in as a read-only device account (`BlyxaSession` from
+`@freieradios/programme`: 15-min token, single-use refresh token, sign in
+again on `invalid-session`; an account with two-factor sign-in is `denied`)
+and only ever GETs exports of the app: `schedule-rules`, the feedback and
+the guide exports below. **What is on comes from studiobox's clock** —
+Sendezeit in live mode, the wall clock in playout — read against the
+schedule rules with the package's expansion (the same as blyxa's website:
+n-th/last weekday, months, `overrides`, repeats `repeatOffset` hours later,
+merged hours, DST-correct). Two readings (`src/listeners/programme.ts`): the
+display includes repeats, flagged; feedback, the guide and recordings take
+`nowAndNext(…, {liveOnly: true})` — a rerun has nobody at the mic.
+
+**Programm** (now and next) — `ListenerFeed` computes `nowAndNext` from the
+rules it already has (refetched every 5 min and on socket changes) and pushes
+`{type:'programme', programme: ProgrammeStatus}` to **every** connection
+(guest and spectator included: public information) on connect and on change
+— recomputed at the next airing boundary (a timer) and at least every 30 s,
+unchanged status not sent, never in the meter frames, absent without blyxa.
+`ProgrammeStatus`: `state` (`pending` until the rules arrived · `ok` ·
+`offline` · `denied`; the last two keep computing from the rules read last),
+`now`/`next` (`ProgrammeAiring`: slug, name, caption, startMs, endMs,
+repeat), `episodeTitle` (of a live `now`, from the `episodes` export),
+`rulesAt`. The words are `SB.programme` in `meter.js` (the desk page loads
+`meter.js` too now): desk (host and technician) one line under the header
+(`#prog`: "Jetzt: … bis 16:00 · „Episode“", "noch 12 min", "Danach: … ab
+16:00", "(Wdh.)", "Kein Sendeplatz", "Sendeplan nicht erreichbar – Stand …"),
+guest view in its footer, spectator view under the running track (on the
+plain clock: a status that turned over on Sendezeit only says what comes
+until listeners hear it). Tests: `programme.test.ts`, the programme block in
+`feed.test.ts`, `server-roles.test.ts`, `page-views.test.ts`, the Programm
+block in `page-queue.test.ts`.
+
+**Show-aware recording** — at `recording` the pipeline asks
+`ListenerFeed.recordingShow(startMs)`: the live airing on at the first
+sample's Sendezeit, else one starting within 30 min (`RECORDING_LEAD_MS`),
+with its episode when the `episodes` export has one (read ahead when a live
+show starts within 30 min). Then every file is `studiobox-<stamp>-<slug>.*`
+(`recordingBase`/`fileSlug` in `audio/recorder.ts`; stereo, multitrack,
+`.wort.flac`, `.ohne-musik.mp3`, `.multitrack.json`), TITLE = the episode
+title or `<Show> <YYYY-MM-DD>`, ALBUM = the show, `BLYXA_SHOW` /
+`BLYXA_EPISODE`, and `.multitrack.json` carries `programme: {slug, name,
+episodeId, episodeTitle, startMs, endMs}` (null without a show). Without a
+show nothing changes. `tools/post` takes the show and the episode from there
+as default title and subtitle. **doctor** (`blyxaChecks`): sign-in, the
+rules (count, now and next), the `episodes` export — refused or a missing
+export (wrong app) fails, unreachable or no guide warns.
+
+**Hörer:innen** — listener feedback from blyxa (`src/listeners/feed.ts`).
+Listeners send comments and hearts to a show from blyxa's public page; a
+comment waits in blyxa until somebody who is _not_ at the microphone releases
+it (moderation lives in blyxa, never here). Two exports: `listener-comments`
+(released only) and `listener-hearts` (a count per show), both asked with
+`?since=<slot start>` of the live show on air, so the screen starts empty at
+every broadcast. `show:` pins a slug for a rehearsal outside the slot (the
+feedback and the guide only; the programme line stays the plan's). Changes
+arrive over blyxa's Socket.IO
 (`element:changed`, handshake `auth: {token}`; a notification without data →
 debounced refetch; a refused handshake renews the token and retries with
 back-off), with a slow poll (`pollSeconds`) as fallback; rules are refetched
@@ -385,13 +436,13 @@ the right column, both layouts) is deliberately quiet — the earlier
 experiment distracted the hosts by pushing every heart and every
 raw message onto their screen: folded by default (remembered per browser),
 folded it shows only "n Kommentare · k neu" and "♥ n"; no animation, no
-sound, no row per heart; nothing on it writes to eve. An unreachable eve or a
+sound, no row per heart; nothing on it writes to blyxa. An unreachable blyxa or a
 refused login is said in words with the time of the last answer, so an empty
 list never passes for quiet listeners. Covered by `__tests__/listeners/` and
 the Hörer:innen block in `page-queue.test.ts`.
 
 **Sendung** — the episode on air and its conversation guide, from the same
-feed and login (`src/listeners/episode.ts`). Three more eve exports:
+feed and login (`src/listeners/episode.ts`). Three more blyxa exports:
 `episodes` (every show's episodes from yesterday to tomorrow, with the show's
 `slug`, `airDate`, `repeat`, `opening`/`closing` markdown), and
 `episode-topics` / `episode-questions` (`?episode=<id>`, in the planned
@@ -401,17 +452,17 @@ for a pinned show today's. The markdown is turned into HTML **on the box**
 (`markdown.ts`: everything escaped, a fixed tag set, links keep their text
 only) and the page inserts it as is. The guide travels in the same
 `listeners` status (`episode`, `guide`: `pending` · `ok` · `none` ·
-`unavailable`) and is fetched on a show change, after an eve edit (at once
+`unavailable`) and is fetched on a show change, after a blyxa edit (at once
 for the episode itself or a link from it — `relation:changed` with its
 `fromElementId` — otherwise at most every 10 s, so a heart storm does not
-refetch it one by one) and every 5 min. It is an extra: an eve without these
+refetch it one by one) and every 5 min. It is an extra: a blyxa without these
 exports, or one failing on them, leaves the feedback alone and is asked again
 in 5 min (`guideRetryAt`). The page's **Sendung** panel sits above
 Hörer:innen, open by default (remembered per browser): show and slot, episode
 title, Anmoderation, the topics with their cue lines (notes fold out),
-Pflichtfragen (✓ = marked asked in eve), Abmoderation; the sections are
+Pflichtfragen (✓ = marked asked in blyxa), Abmoderation; the sections are
 rebuilt only when the guide changes and an open one stays open. Read-only —
-questions are ticked in eve. Covered by `episode.test.ts`, `markdown.test.ts`,
+questions are ticked in blyxa. Covered by `episode.test.ts`, `markdown.test.ts`,
 the guide block in `feed.test.ts` and the Sendung block in
 `page-queue.test.ts`.
 
@@ -541,7 +592,13 @@ hidden where the box does not report it, so a playout box shows none of it):
   called out: the codes then die at the next start (`Roles.pinned`).
   Last, **Ansicht** (technician token only, `body.rtech`, so in the host
   layout too): links to `/tech`, `/host`, `/guest`, `/spectator` with the
-  same token, for somebody who is technician and host at once; on the guest
+  same token, for somebody who is technician and host at once, and
+  **Zustand der Box**: the station's health page (the kiosk screen,
+  `station/bin/health.js`) in a new tab, on the page's host at
+  `meters.healthPort` (absent when unset; `prestart.js` sets it from
+  `HEALTH_PORT` while `HEALTH_ENABLED` is yes). Menu rows with an icon put it
+  in a fixed-width `.mi` span, so the words line up whatever the emoji's
+  width; on the guest
   and spectator view a technician gets "← Zum Pult" (`SB.techBack`, only
   with a `k` in the URL).
 

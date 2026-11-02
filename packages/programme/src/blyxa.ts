@@ -1,21 +1,29 @@
 /**
- * A read-only device login at eve.
+ * A read-only device login at blyxa, and the exports it reads.
  *
  * `POST /auth/login` gives an access token (15 min) and a refresh token
  * (7 days, single use); `POST /auth/refresh` trades the refresh token for a
  * fresh pair. A refresh token that was used already, or is too old, is a 401
- * — then studiobox signs in again. Nothing here ever writes to eve.
+ * — then the session signs in again. An account with two-factor sign-in on
+ * gets no token at all (`otp-required`): a device account must have it off.
+ * Exports are `GET /exports/<app>/<name>?<params>` and answer
+ * `{ columns, rows, … }`. Nothing here ever writes to blyxa.
  */
 
 /** The part of `fetch` this uses, so tests can hand in their own. */
 export type FetchLike = (
   url: string,
-  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }
+  init?: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+  }
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
-/** Why a request failed, in the terms the page needs: eve unreachable, or
- *  the credentials no longer let us in (nothing a retry will fix). */
-export class EveError extends Error {
+/** Why a request failed: blyxa unreachable, or the credentials no longer let
+ *  us in (nothing a retry will fix). */
+export class BlyxaError extends Error {
   constructor(
     message: string,
     readonly kind: 'offline' | 'denied',
@@ -25,13 +33,13 @@ export class EveError extends Error {
   }
 }
 
-export interface EveSessionOptions {
+export interface BlyxaSessionOptions {
   url: string;
   username: string;
   password: string;
   fetch?: FetchLike;
   now?: () => number;
-  /** Per-request timeout, ms. */
+  /** Per-request timeout, ms (default 10 000). */
   timeoutMs?: number;
 }
 
@@ -51,7 +59,7 @@ export function jwtExpiryMs(token: string): number | null {
   }
 }
 
-export class EveSession {
+export class BlyxaSession {
   private readonly base: string;
   private readonly fetch: FetchLike;
   private readonly now: () => number;
@@ -62,7 +70,7 @@ export class EveSession {
   /** One sign-in at a time: concurrent requests wait for the same one. */
   private pending: Promise<string> | null = null;
 
-  constructor(private opts: EveSessionOptions) {
+  constructor(private opts: BlyxaSessionOptions) {
     this.base = opts.url.replace(/\/+$/, '');
     this.fetch = opts.fetch ?? (globalThis.fetch as unknown as FetchLike);
     this.now = opts.now ?? Date.now;
@@ -71,6 +79,10 @@ export class EveSession {
 
   get url(): string {
     return this.base;
+  }
+
+  get username(): string {
+    return this.opts.username;
   }
 
   /** A current access token: the one we have, a refreshed one, or a new
@@ -85,7 +97,7 @@ export class EveSession {
     return this.pending;
   }
 
-  /** Forget the access token (eve said 401 to it), keep the refresh token. */
+  /** Forget the access token (blyxa said 401 to it), keep the refresh token. */
   invalidate(): void {
     this.access = null;
     this.accessUntil = 0;
@@ -103,11 +115,28 @@ export class EveSession {
         continue;
       }
       if (res.status === 401 || res.status === 403) {
-        throw new EveError(`${pathAndQuery}: ${res.status}`, 'denied', res.status);
+        throw new BlyxaError(`${pathAndQuery}: ${res.status}`, 'denied', res.status);
       }
-      if (!res.ok) throw new EveError(`${pathAndQuery}: HTTP ${res.status}`, 'offline', res.status);
+      if (!res.ok) {
+        throw new BlyxaError(`${pathAndQuery}: HTTP ${res.status}`, 'offline', res.status);
+      }
       return res.json();
     }
+  }
+
+  /** The rows of an export of `app`. Parameters go into the query string;
+   *  empty ones are left out. */
+  async exportRows(
+    app: string,
+    name: string,
+    params: Record<string, string | undefined> = {}
+  ): Promise<Record<string, unknown>[]> {
+    const path = exportPath(app, name, params);
+    const body = (await this.get(path)) as { rows?: unknown } | null;
+    if (!body || !Array.isArray(body.rows)) {
+      throw new BlyxaError(`${path}: answered without rows`, 'offline');
+    }
+    return body.rows as Record<string, unknown>[];
   }
 
   private async renew(): Promise<string> {
@@ -120,7 +149,7 @@ export class EveSession {
       this.refreshToken = null;
       if (res.ok) return this.accept(await res.json());
       if (res.status !== 401 && res.status !== 400) {
-        throw new EveError(`/auth/refresh: HTTP ${res.status}`, 'offline', res.status);
+        throw new BlyxaError(`/auth/refresh: HTTP ${res.status}`, 'offline', res.status);
       }
       // `invalid-session`: sign in again below.
     }
@@ -129,16 +158,22 @@ export class EveSession {
       body: JSON.stringify({ username: this.opts.username, password: this.opts.password }),
     });
     if (res.status === 400 || res.status === 401 || res.status === 403) {
-      throw new EveError(`sign-in as "${this.opts.username}" refused`, 'denied', res.status);
+      throw new BlyxaError(`sign-in as "${this.opts.username}" refused`, 'denied', res.status);
     }
-    if (!res.ok) throw new EveError(`/auth/login: HTTP ${res.status}`, 'offline', res.status);
+    if (!res.ok) throw new BlyxaError(`/auth/login: HTTP ${res.status}`, 'offline', res.status);
     return this.accept(await res.json());
   }
 
   private accept(body: unknown): string {
-    const b = (body ?? {}) as { token?: unknown; refreshToken?: unknown };
+    const b = (body ?? {}) as { token?: unknown; refreshToken?: unknown; status?: unknown };
+    if (b.status === 'otp-required') {
+      throw new BlyxaError(
+        `sign-in as "${this.opts.username}" asks for a second factor; a device account needs two-factor sign-in off`,
+        'denied'
+      );
+    }
     if (typeof b.token !== 'string' || !b.token) {
-      throw new EveError('sign-in answered without a token', 'offline');
+      throw new BlyxaError('sign-in answered without a token', 'offline');
     }
     this.access = b.token;
     // Without an `exp` claim, assume the documented 15 minutes.
@@ -164,9 +199,21 @@ export class EveSession {
         signal: ctl.signal,
       });
     } catch (err) {
-      throw new EveError(`${pathAndQuery}: ${(err as Error).message}`, 'offline');
+      throw new BlyxaError(`${pathAndQuery}: ${(err as Error).message}`, 'offline');
     } finally {
       clearTimeout(timer);
     }
   }
+}
+
+/** `/exports/<app>/<name>?a=1&b=2`, empty parameters left out. */
+export function exportPath(
+  app: string,
+  name: string,
+  params: Record<string, string | undefined> = {}
+): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') q.set(k, v);
+  const qs = q.toString();
+  return `/exports/${encodeURIComponent(app)}/${encodeURIComponent(name)}${qs ? '?' + qs : ''}`;
 }

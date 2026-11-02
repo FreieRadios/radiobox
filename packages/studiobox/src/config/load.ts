@@ -13,7 +13,7 @@ import {
   FilePlayerConfig,
   FilePlayerDir,
   HavarieConfig,
-  ListenersConfig,
+  BlyxaConfig,
   LookaheadConfig,
   MetersConfig,
   Mode,
@@ -501,6 +501,15 @@ function resolveLogo(raw: unknown, baseDir: string): string | undefined {
   return file;
 }
 
+function resolveHealthPort(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) {
+    throw new Error(`meters.healthPort: ${raw} is not a port (1..65535)`);
+  }
+  return n;
+}
+
 function resolveMeters(raw: unknown, baseDir = process.cwd()): MetersConfig {
   const r = isObj(raw) ? raw : {};
   const roles = isObj(r.roles) ? r.roles : {};
@@ -513,6 +522,7 @@ function resolveMeters(raw: unknown, baseDir = process.cwd()): MetersConfig {
     fps: Math.max(1, finite(r.fps, 20)),
     logo: resolveLogo(r.logo, baseDir),
     logoAlt: typeof r.logoAlt === 'string' && r.logoAlt.trim() ? r.logoAlt.trim() : 'studiobox',
+    healthPort: resolveHealthPort(r.healthPort),
     roles: {
       enabled: !!roles.enabled,
       tokens: { tech: tok(t.tech), host: tok(t.host), guest: tok(t.guest), stream: tok(t.stream) },
@@ -520,9 +530,9 @@ function resolveMeters(raw: unknown, baseDir = process.cwd()): MetersConfig {
   };
 }
 
-/** Listener feedback from eve. Off unless enabled; the password may come
- *  from the environment so it need not sit in the YAML. */
-function resolveListeners(raw: unknown): ListenersConfig {
+/** The connection to blyxa. Off unless enabled; the password may come from
+ *  the environment so it need not sit in the YAML. */
+function resolveBlyxa(raw: unknown): BlyxaConfig {
   const r = isObj(raw) ? raw : {};
   const str = (v: unknown, d = ''): string => (typeof v === 'string' && v.trim() ? v.trim() : d);
   const show = str(r.show);
@@ -532,7 +542,7 @@ function resolveListeners(raw: unknown): ListenersConfig {
     app: str(r.app),
     username: str(r.username),
     password:
-      process.env.STUDIOBOX_EVE_PASSWORD || (typeof r.password === 'string' ? r.password : ''),
+      process.env.STUDIOBOX_BLYXA_PASSWORD || (typeof r.password === 'string' ? r.password : ''),
     pollSeconds: Math.min(300, Math.max(30, finite(r.pollSeconds, 45))),
     ...(show ? { show } : {}),
   };
@@ -620,6 +630,13 @@ export function loadConfig(opts: LoadOptions = {}): StudioboxConfig {
   const profilesPath = opts.profilesPath ?? path.join(configDir, 'profiles.yaml');
 
   const root = readYaml(configPath);
+  // Renamed when the connection grew beyond listener feedback; no alias.
+  if (root.listeners !== undefined) {
+    throw new Error(
+      `${configPath}: the block "listeners:" is now called "blyxa:" (same fields; the ` +
+        'password comes from STUDIOBOX_BLYXA_PASSWORD) — rename it'
+    );
+  }
   const profiles = (readYaml(profilesPath).profiles as Dict) ?? {};
 
   const rawChannels = Array.isArray(root.channels) ? (root.channels as Dict[]) : [];
@@ -639,7 +656,7 @@ export function loadConfig(opts: LoadOptions = {}): StudioboxConfig {
     lookahead: resolveLookahead(root.lookahead),
     airDelay: resolveAirDelay(root.airDelay),
     meters: resolveMeters(root.meters, path.dirname(configPath)),
-    listeners: resolveListeners(root.listeners),
+    blyxa: resolveBlyxa(root.blyxa),
     stateFile:
       typeof root.stateFile === 'string' && root.stateFile.trim()
         ? path.resolve(path.dirname(configPath), root.stateFile.trim())
@@ -659,13 +676,13 @@ function validate(cfg: StudioboxConfig, file: string): void {
   const fail = (msg: string): never => {
     throw new Error(`${file}: ${msg}`);
   };
-  const lis = cfg.listeners;
-  if (lis.enabled) {
-    if (!/^https?:\/\/[^/]/.test(lis.url)) fail('listeners.url must be an http(s) URL of eve');
-    // The eve app's name is in every export path; there is no sensible default.
-    if (!lis.app) fail("listeners.app is required (the eve app's name, e.g. my-station)");
-    if (!lis.username) fail('listeners.username is required');
-    if (!lis.password) fail('listeners.password (or STUDIOBOX_EVE_PASSWORD) is required');
+  const bx = cfg.blyxa;
+  if (bx.enabled) {
+    if (!/^https?:\/\/[^/]/.test(bx.url)) fail('blyxa.url must be an http(s) URL of blyxa');
+    // The programme app's name is in every export path; there is no sensible default.
+    if (!bx.app) fail("blyxa.app is required (the programme app's name, e.g. radioz-programm)");
+    if (!bx.username) fail('blyxa.username is required');
+    if (!bx.password) fail('blyxa.password (or STUDIOBOX_BLYXA_PASSWORD) is required');
   }
   if (cfg.mode === 'playout') {
     // No capture in playout mode: only the file player -> monitor path runs.

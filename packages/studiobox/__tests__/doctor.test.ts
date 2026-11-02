@@ -1,5 +1,7 @@
+import { FetchLike } from '@freieradios/programme';
 import {
   Env,
+  blyxaChecks,
   cardOfDevice,
   formatDoctor,
   parseCards,
@@ -301,5 +303,108 @@ describe('doctor: checks', () => {
     expect(c.some((x) => x.name.startsWith('music return'))).toBe(false);
     expect(c.some((x) => x.name === 'tool arecord')).toBe(false);
     expect(find(c, 'programme output')!.status).toBe('ok');
+  });
+});
+
+describe('doctor — blyxa', () => {
+  // Monday 5 October 2026, 18:00 (the env's clock): Wochenmarkt 18–19, then
+  // Stadtgeflüster 19–20.
+  const RULES = [
+    { slug: 'wochenmarkt', name: 'Wochenmarkt', weekday: 1, startHour: 18, durationHours: 1 },
+    {
+      slug: 'stadtgefluester',
+      name: 'Stadtgeflüster',
+      weekday: 1,
+      startHour: 19,
+      durationHours: 1,
+    },
+  ];
+  const res = (status: number, body: unknown = {}) => ({
+    ok: status < 300,
+    status,
+    json: () => Promise.resolve(body),
+  });
+  /** blyxa as the doctor meets it; `login` and `rules` answer with a status. */
+  const blyxa = (
+    o: { login?: number; rules?: number; rows?: unknown[]; down?: boolean; episodes?: boolean } = {}
+  ) => {
+    const urls: string[] = [];
+    const fetch: FetchLike = async (url) => {
+      urls.push(url);
+      if (o.down) throw new Error('ECONNREFUSED');
+      if (url.endsWith('/auth/login'))
+        return (o.login ?? 200) === 200 ? res(200, { token: 'h.e30.s' }) : res(o.login!);
+      if (url.endsWith('/exports/radioz-programm/episodes'))
+        return o.episodes === false ? res(404) : res(200, { rows: [{ id: 'e1' }] });
+      if (url.endsWith('/exports/radioz-programm/schedule-rules'))
+        return (o.rules ?? 200) === 200 ? res(200, { rows: o.rows ?? RULES }) : res(o.rules!);
+      return res(404);
+    };
+    return { fetch, urls };
+  };
+  const on = (over: Partial<StudioboxConfig['blyxa']> = {}): StudioboxConfig =>
+    rig({
+      blyxa: {
+        enabled: true,
+        url: 'http://blyxa:3000',
+        app: 'radioz-programm',
+        username: 'studiobox',
+        password: 'pw',
+        pollSeconds: 45,
+        ...over,
+      },
+    });
+
+  it('asks nothing when the block is off', async () => {
+    const b = blyxa();
+    expect(await blyxaChecks(rig(), env({ fetch: b.fetch }))).toEqual([]);
+    expect(b.urls).toEqual([]);
+  });
+
+  it('signs in and names the show on now and next', async () => {
+    const c = await blyxaChecks(on(), env({ fetch: blyxa().fetch }));
+    expect(find(c, 'blyxa: sign-in')).toMatchObject({ status: 'ok' });
+    const p = find(c, 'blyxa: programme')!;
+    expect(p.status).toBe('ok');
+    expect(p.detail).toMatch(
+      /^2 rules in "radioz-programm"; now: Wochenmarkt until 19:00; next: Stadtgeflüster at 19:00$/
+    );
+  });
+
+  it('fails on a refused sign-in or export, so the session is not started blind', async () => {
+    const refused = await blyxaChecks(on(), env({ fetch: blyxa({ login: 401 }).fetch }));
+    expect(refused).toHaveLength(1);
+    expect(find(refused, 'blyxa: sign-in')!.status).toBe('fail');
+    expect(formatDoctor(refused).code).toBe(1);
+    const noRight = await blyxaChecks(on(), env({ fetch: blyxa({ rules: 403 }).fetch }));
+    expect(find(noRight, 'blyxa: programme')).toMatchObject({ status: 'fail' });
+    expect(find(noRight, 'blyxa: programme')!.fix).toMatch(/may read the app "radioz-programm"/);
+  });
+
+  it('warns when the episode guide is missing, and counts it when it is there', async () => {
+    const ok = await blyxaChecks(on(), env({ fetch: blyxa().fetch }));
+    expect(find(ok, 'blyxa: episode guide')).toMatchObject({
+      status: 'ok',
+      detail: '1 episode(s) from yesterday to tomorrow',
+    });
+    const none = await blyxaChecks(on(), env({ fetch: blyxa({ episodes: false }).fetch }));
+    expect(find(none, 'blyxa: episode guide')!.status).toBe('warn');
+    expect(formatDoctor(none).code).toBe(0);
+  });
+
+  it('only warns when blyxa is out of reach or the app has no rules', async () => {
+    const down = await blyxaChecks(on(), env({ fetch: blyxa({ down: true }).fetch }));
+    expect(find(down, 'blyxa: sign-in')!.status).toBe('warn');
+    expect(formatDoctor(down).code).toBe(0);
+    const empty = await blyxaChecks(on(), env({ fetch: blyxa({ rows: [] }).fetch }));
+    expect(find(empty, 'blyxa: programme')).toMatchObject({ status: 'warn' });
+  });
+
+  it('fails on an app without the export (a wrong name)', async () => {
+    const wrongApp = await blyxaChecks(on({ app: 'radio-z' }), env({ fetch: blyxa().fetch }));
+    expect(find(wrongApp, 'blyxa: programme')).toMatchObject({
+      status: 'fail',
+      fix: 'is blyxa.app the programme app (e.g. radioz-programm)?',
+    });
   });
 });

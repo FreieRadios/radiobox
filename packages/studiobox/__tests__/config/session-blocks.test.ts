@@ -45,13 +45,29 @@ describe('config: buffered-design blocks and their defaults', () => {
     expect(c.airDelay.seconds).toBe(60);
   });
 
-  it('needs the eve app named once listener feedback is on', () => {
-    const eve = 'url: "http://eve:3000", username: studiobox, password: pw';
-    expect(load(['listeners: { enabled: false }']).cfg().listeners.app).toBe('');
-    expect(() => load([`listeners: { enabled: true, ${eve} }`]).cfg()).toThrow('listeners.app');
-    expect(
-      load([`listeners: { enabled: true, ${eve}, app: my-station }`]).cfg().listeners.app
-    ).toBe('my-station');
+  it('needs the programme app named once blyxa is on', () => {
+    const bx = 'url: "http://blyxa:3000", username: studiobox, password: pw';
+    expect(load(['blyxa: { enabled: false }']).cfg().blyxa.app).toBe('');
+    expect(() => load([`blyxa: { enabled: true, ${bx} }`]).cfg()).toThrow('blyxa.app');
+    expect(load([`blyxa: { enabled: true, ${bx}, app: radioz-programm }`]).cfg().blyxa.app).toBe(
+      'radioz-programm'
+    );
+  });
+
+  it('points an old "listeners:" block at "blyxa:" instead of ignoring it', () => {
+    expect(() => load(['listeners: { enabled: false }']).cfg()).toThrow(
+      /"listeners:" is now called "blyxa:"/
+    );
+  });
+
+  it('takes the password from STUDIOBOX_BLYXA_PASSWORD', () => {
+    const bx = 'url: "http://blyxa:3000", username: studiobox, app: radioz-programm';
+    process.env.STUDIOBOX_BLYXA_PASSWORD = 'from-env';
+    try {
+      expect(load([`blyxa: { enabled: true, ${bx} }`]).cfg().blyxa.password).toBe('from-env');
+    } finally {
+      delete process.env.STUDIOBOX_BLYXA_PASSWORD;
+    }
   });
 
   it('records one continuous file unless segments are asked for', () => {
@@ -177,6 +193,13 @@ describe('config: buffered-design blocks and their defaults', () => {
     });
     expect(load([], m('nowhere.svg')).cfg).toThrow(/does not exist/);
     expect(load([], m('z.gif')).cfg).toThrow(/not an \.svg/);
+  });
+
+  it('the health page port is optional and checked at load', () => {
+    expect(load().cfg().meters.healthPort).toBeUndefined();
+    const m = (port: string) => ({ meters: `meters: { enabled: true, healthPort: ${port} }` });
+    expect(load([], m('4446')).cfg().meters.healthPort).toBe(4446);
+    expect(load([], m('70000')).cfg).toThrow(/not a port/);
   });
 
   it('roles are off by default; tokens can be fixed', () => {

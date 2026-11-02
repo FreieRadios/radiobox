@@ -1,5 +1,4 @@
 import { DateTime } from 'luxon';
-import BroadcastSchema from '../classes/broadcast-schema';
 import BroadcastSchedule from '../classes/broadcast-schedule';
 import BroadcastRecorder from '../classes/broadcast-recorder';
 
@@ -74,8 +73,18 @@ export type BroadcastArchiveMapping = {
   surname: string;
 };
 
+/*
+ * Where the programme comes from. `BroadcastSchema` reads the station's
+ * xlsx sheet, `BroadcastSourceBlyxa` the schedule-rules export of blyxa; the
+ * schedule builder takes either and does not know which.
+ */
+export interface BroadcastSource {
+  stationName: string;
+  getBroadcasts(): Broadcast[];
+}
+
 export type BroadcastScheduleProps = {
-  schema: BroadcastSchema;
+  schema: BroadcastSource;
   dateStart: DateTimeInput;
   dateEnd: DateTimeInput;
   locale?: string;
@@ -166,6 +175,10 @@ export type Schedule = {
   monthsOfYear: number[];
   nthWeekdaysOfMonth: number[];
   hoursOfDay: number[];
+  // The hours of a slot that runs past midnight, on the next weekday: the
+  // slot began this many days earlier, and its week of the month and month
+  // are that day's (blyxa's reading). The sheet never sets it.
+  dayOffset?: number;
   repeatOffset: number;
   isRepeat: boolean;
   repeatAt: TimeSlot;
