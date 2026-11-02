@@ -11,9 +11,11 @@
  * repeatFrom = itself), and the hours of a single rule past midnight were
  * matched against the next day's week and month instead of the start day's.
  *
- * (Across a clock change they differ on purpose: radiobox counts a repeat
- * offset in real hours, the package in wall-clock hours — see the package's
- * README.)
+ * A third, found on 2026-10-25: radiobox counted a repeat offset in real
+ * hours, so across a clock change every repeat landed an hour early (autumn)
+ * or late (spring) and left its slot empty; the autopilot then crash-looped
+ * on the empty slot. Both count wall-clock hours now, as the package's
+ * README describes.
  */
 
 import { DateTime, Settings } from 'luxon';
@@ -200,6 +202,24 @@ describe('the autopilot and the studio agree on the programme', () => {
     expect(on('Sun 2026-11-29 19:00')).toMatchObject({ show: 'Weltempfänger', hours: 2 });
     expect(on('Sun 2026-11-08 12:00')).toMatchObject({ show: 'Kirchturm', hours: 2 });
     expect(on('Sun 2026-11-08 21:00')).toMatchObject({ show: 'Sonntagsfrühstück', repeat: true });
+  });
+
+  test('a repeat keeps its time of day across a clock change', async () => {
+    // The end of DST on 2026-10-25 and its start on 2027-03-28, a week
+    // around each. Hörspielzeit (Saturday 16:00 and 17:00, repeated 24 hours
+    // later) crosses both nights.
+    for (const day of ['2026-10-25', '2027-03-28']) {
+      const change = DateTime.fromISO(day, { zone: ZONE });
+      const fromMs = change.minus({ days: 3 }).toMillis();
+      const toMs = change.plus({ days: 4 }).toMillis();
+      const programme = viaProgramme(RULES, fromMs, toMs);
+      expect(await viaRadiobox(RULES, fromMs, toMs)).toEqual(programme);
+      const on = (start: string) => programme.find((a) => a.start === start);
+      expect(on(`Sun ${day} 16:00`)).toMatchObject({ show: 'Hörspielzeit', repeat: true });
+      expect(on(`Sun ${day} 17:00`)).toMatchObject({ show: 'Hörspielzeit', repeat: true });
+      expect(on(`Sun ${day} 15:00`)).toBeUndefined();
+      expect(on(`Sun ${day} 18:00`)).toBeUndefined();
+    }
   });
 
   test('a single rule past midnight keeps the week and month of the day it starts on', async () => {

@@ -14,7 +14,7 @@ export type BroadcastRecorderProps = {
   streamDevice?: string;
   outDir?: string;
   filenamePrefix?: string;
-  filenameSuffix?: 'mp3' | 'flac';
+  filenameSuffix?: '.mp3' | '.flac' | string;
   ignoreRepeats?: boolean;
   delay?: number;
   bitrate?: number;

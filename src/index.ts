@@ -238,12 +238,15 @@ export const updateStreamMeta = (schema: BroadcastSource, interval: number, date
     const nowPlaying = getSchedule(schema, now, now.plus({ hours: 1 }));
     const nowGrid = nowPlaying.getGrid();
 
-    if (nowGrid.length) {
+    // An empty slot (a gap in the programme, or a repeat without a source)
+    // has no broadcast; the titles then keep their last text. This loop
+    // once took the whole autopilot down on such a slot.
+    const nowBroadcast = nowGrid[0]?.broadcast;
+    if (nowBroadcast) {
       count++;
 
-      const nowBroadcast = nowGrid[0].broadcast;
-      const nowTitle = nowBroadcast.name;
-      const nowCaption = nowBroadcast.info[0];
+      const nowTitle = nowBroadcast.name ?? '';
+      const nowCaption = nowBroadcast.info?.[0] ?? '';
 
       staticText[max - 1] = nowTitle.replaceAll('-', ' ');
       staticText[max] = nowCaption.replaceAll('-', ' ');

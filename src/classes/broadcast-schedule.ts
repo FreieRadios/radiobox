@@ -10,7 +10,7 @@ import {
   TimeGridError,
   TimeSlot,
 } from '../types/types';
-import { toDateTime } from '../helper/date-time';
+import { plusWallClockHours, toDateTime } from '../helper/date-time';
 import * as process from 'node:process';
 
 /*
@@ -169,15 +169,16 @@ export default class BroadcastSchedule {
         // would land on the slot itself and make it its own repeat).
         .filter((schedule) => schedule.isRepeat === false && schedule.repeatOffset > 0)
         .forEach((schedule) => {
-          const repeatTarget = timeSlot.start
-            .plus({
-              hours: schedule.repeatOffset,
-            })
-            .toUnixInteger();
-          const targetSlot = timeGrid.find(
-            (existingSlot) => existingSlot.start.toUnixInteger() === repeatTarget
-          );
-          if (repeatTarget && targetSlot) {
+          // Wall-clock hours, as the programme package counts them: across
+          // a clock change the repeat keeps its time of day (2026-10-25 had
+          // every repeat an hour early and an empty slot in its place).
+          const repeatTarget = plusWallClockHours(timeSlot.start, schedule.repeatOffset);
+          const targetSlot =
+            repeatTarget &&
+            timeGrid.find(
+              (existingSlot) => existingSlot.start.toUnixInteger() === repeatTarget.toUnixInteger()
+            );
+          if (targetSlot) {
             if (this.pushMatches(targetSlot, schedule, true)) {
               targetSlot.broadcast = timeSlot.broadcast;
               targetSlot.repeatFrom = timeSlot;
@@ -278,7 +279,9 @@ export default class BroadcastSchedule {
     const info = [
       this.repeatLong,
       ' (',
-      slot.start.minus({ hours: schedule.repeatOffset }).toFormat(process.env.REPEAT_DATE_FORMAT),
+      (slot.repeatFrom?.start ?? slot.start.minus({ hours: schedule.repeatOffset })).toFormat(
+        process.env.REPEAT_DATE_FORMAT
+      ),
       ')',
     ];
     return info.join('');
