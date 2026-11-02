@@ -1,0 +1,10 @@
+# Runtime data of the autopilot (recordings, repeats, exports, the station's sheet)
+.env
+json/
+mp3/
+repeat/
+archive/
+logs/
+schema/*
+!schema/example.xlsx
+dist/

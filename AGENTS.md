@@ -12,33 +12,42 @@ autopilot/publisher, or (via the bundled `liquidsoap/` container) the on-air
 streaming brain. Most behaviour is toggled through `.env` flags rather than code
 changes; see `README.md` for the role presets.
 
-It is a **Yarn 1 workspaces monorepo** (`packages/*`). The root package is the
-classic radiobox library; `packages/studiobox` is a newer live multichannel
-auto-mixer that shares the stack but runs as its own long-lived service.
-studiobox also has a low-footprint `mode: playout` (file player + web UI +
+It is a **Yarn 1 workspaces monorepo** (`packages/*`); the root is only the
+workspace. `packages/radiobox` is the classic radiobox library and autopilot,
+`packages/studiobox` the live multichannel auto-mixer that shares the stack
+but runs as its own long-lived service, `packages/programme` the shared
+programme package (blyxa client, schedule rules, now/next). studiobox also
+has a low-footprint `mode: playout` (file player + web UI +
 timestamp-scheduled auto-play, no capture/DSP) that replaces the liquidsoap
 play-by-filename container on machines too small for the docker stack — see
-`packages/studiobox/AGENTS.md`.
+`packages/studiobox/AGENTS.md`. The architecture plan (roles per box, the
+retirement of the Liquidsoap stack) is `docs/analysis/architecture-2026-10-28.md`.
 
 ## Setup
 
 - **Node.js 20+** (developed on v20.20.x). **Yarn 1.x** (`yarn@1.22.22`,
   pinned via `packageManager`). Do **not** use npm to install.
 - `ffmpeg` must be on `PATH`, built with FLAC + ALSA/PulseAudio support.
-- Install once at the repo root: `yarn install` (hydrates all workspaces).
+- Install once at the repo root: `yarn install` (hydrates all workspaces and
+  builds `packages/programme` via `postinstall`).
 
 ## Commands
 
-Root workspace (classic radiobox library):
+Root (all workspaces):
 
 | Task | Command |
 |------|---------|
-| Build | `yarn build` (`packages/programme`, then `tsc`) |
-| Dev | `yarn dev` |
-| Tests | `yarn test` (Jest) · coverage: `yarn test-coverage` |
+| Build | `yarn build` (`packages/programme`, radiobox, studiobox) |
+| Typecheck | `yarn typecheck` |
+| Tests | `yarn test` (Jest, every workspace) · coverage: `yarn test-coverage` |
 | Format | `yarn format` (write) · `yarn format:check` |
-| Autopilot | `yarn autopilot` / `yarn dev:autopilot` |
+| Autopilot | `yarn autopilot` (= `yarn workspace @freieradios/radiobox autopilot`) |
 | Schedule parity | `yarn schedule:parity [--weeks=8] [--out=report.md]` (sheet vs. blyxa) |
+
+`packages/radiobox` (`@freieradios/radiobox`) also has `dev`,
+`dev:autopilot`, `record`, `schedule`, `sync`, `start:autopilot`; its `.env`
+lives in that folder (copy from `.env.example` there), as do its data folders
+(`schema/`, `mp3/`, `repeat/`, `json/`).
 
 `packages/programme` (`@freieradios/programme`) is built by `postinstall` and
 `yarn build` (`yarn build:programme` alone); the code imports its `dist/`,
@@ -48,7 +57,8 @@ no build.
 Target a specific workspace with `yarn workspace <name> <script>`, e.g.
 `yarn workspace @freieradios/studiobox test`. See
 `packages/studiobox/AGENTS.md` for studiobox-specific commands and runtime
-details.
+details. CI (`.github/workflows/ci.yml`) runs typecheck, format check and
+the tests on every push and pull request.
 
 ## Conventions
 
@@ -65,12 +75,13 @@ details.
 
 ```
 radiobox/
-├── src/                     classic radiobox library (schema, schedule, recorder, autopilot)
-├── liquidsoap/              on-air mixer container (.liq presets, mounts)
+├── packages/radiobox/       classic radiobox library (schema, schedule, recorder, autopilot); .env and data folders
 ├── packages/programme/      the programme from blyxa: device client, schedule rules, airings (shared)
-├── packages/studiobox/      live multichannel auto-mixer (see its own AGENTS.md)
-├── docs/analysis/           dated analyses and the checks behind them (e.g. the AURA comparison)
-└── docker-compose.yml       services (liquidsoap, icecast2, …) toggled via .env
+├── packages/studiobox/      live multichannel auto-mixer and playout (see its own AGENTS.md)
+├── station/                 installer: a machine becomes a studiobox station (systemd, WLAN, Icecast, Nextcloud, health)
+├── liquidsoap/, icecast/    the earlier on-air stack (.liq presets, mounts) — being retired, see the plan
+├── docs/analysis/           dated analyses and the checks behind them (AURA comparison, parity, architecture plan)
+└── docker-compose.yml       the earlier container stack (liquidsoap, icecast2, radiobox autopilot)
 ```
 
 ## Gotchas
@@ -82,14 +93,14 @@ radiobox/
   `SCHEDULE_SOURCE=xlsx|blyxa` (default `xlsx`; `BLYXA_URL`, `BLYXA_USERNAME`,
   `BLYXA_PASSWORD` and `BLYXA_APP`, which has no default). Both have to expand
   to the same grid — `yarn schedule:parity` diffs them,
-  `__tests__/broadcast-source-blyxa.test.ts` pins the mapping, and
+  `packages/radiobox/__tests__/broadcast-source-blyxa.test.ts` pins the mapping, and
   `docs/analysis/schedule-parity-*.md` holds the dated runs. A change to how
   the sheet is read belongs in the blyxa source too. The blyxa rows are read
   with `@freieradios/programme` (`BlyxaSession`, `parseRule`), whose
   `airingsBetween` is what studiobox shows; `__tests__/programme-parity.test.ts`
   pins that `BroadcastSchedule` gives the same airings (outside clock
   changes, where radiobox counts repeat offsets in real hours and the package
-  in wall-clock hours).
+  in wall-clock hours; both count wall-clock hours since 2026-11-02).
 - Server-side only — this code assumes a Node environment with ffmpeg, not a
   browser.
 - studiobox runs at **48 kHz** by design (loudness coefficients are calibrated

@@ -3,7 +3,7 @@
       image: deepcomp/icecast2
       container_name: icecast2
       env_file:
-        - path: .env
+        - path: packages/radiobox/.env
           required: false
       environment:
         - TZ=Europe/Berlin
@@ -23,7 +23,7 @@
       build: ./liquidsoap
       container_name: liquidsoap
       env_file:
-        - path: .env
+        - path: packages/radiobox/.env
           required: false
       environment:
         TZ: "Europe/Berlin"
@@ -42,18 +42,18 @@
       build: .
       container_name: radiobox
       env_file:
-        - path: .env
+        - path: packages/radiobox/.env
           required: false
       restart: always
       environment:
         TZ: "Europe/Berlin"
       volumes:
         - /etc/localtime:/etc/localtime:ro
-        - "./logs:/app/logs"
-        - "./mp3:/app/mp3"
-        - "./schema:/app/schema"
-        - "./repeat:/app/repeat"
-        - "./json:/app/json"
+        - "./packages/radiobox/logs:/app/packages/radiobox/logs"
+        - "./packages/radiobox/mp3:/app/packages/radiobox/mp3"
+        - "./packages/radiobox/schema:/app/packages/radiobox/schema"
+        - "./packages/radiobox/repeat:/app/packages/radiobox/repeat"
+        - "./packages/radiobox/json:/app/packages/radiobox/json"
       networks:
         - radiobox_network
   networks:

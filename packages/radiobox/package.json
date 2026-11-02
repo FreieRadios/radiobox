@@ -1,0 +1,40 @@
+{
+  "name": "@freieradios/radiobox",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "The classic radiobox toolbox: the programme (sheet or blyxa) as a slot grid, the stream recorder, the schedule exporter and the autopilot that publishes to WeLocal, Nextcloud and FTP.",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p ../programme && tsc",
+    "typecheck": "tsc -p ../programme && tsc --noEmit",
+    "test": "jest --config ../../jest.config.ts --rootDir ../.. packages/radiobox",
+    "play": "nodemon -e ts --exec 'ts-node' src/index.ts",
+    "record": "ts-node src/examples/record.ts",
+    "autopilot": "ts-node src/autopilot.ts",
+    "schedule": "ts-node src/examples/export-schedule.ts",
+    "schedule:parity": "ts-node src/examples/schedule-parity.ts",
+    "sync": "nodemon -e ts --exec 'ts-node' 'src/examples/sync-welocal.ts'",
+    "dev": "nodemon -e ts --exec 'ts-node' src/dev.ts",
+    "dev:autopilot": "nodemon -e ts --exec 'ts-node' src/autopilot.ts",
+    "start:autopilot": "node dist/autopilot"
+  },
+  "dependencies": {
+    "@freieradios/programme": "0.1.0",
+    "axios": "^1.18.0",
+    "basic-ftp": "^5.2.0",
+    "dotenv": "^16.4.5",
+    "luxon": "^3.4.4",
+    "node-osc": "^9.1.4",
+    "node-xlsx": "^0.24.0",
+    "slugify": "^1.6.6"
+  },
+  "devDependencies": {
+    "@types/luxon": "^3.4.2",
+    "@types/node": "^20.14.9",
+    "@types/node-osc": "^6.0.3",
+    "nodemon": "^3.1.4",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.5.3"
+  }
+}

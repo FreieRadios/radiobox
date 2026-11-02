@@ -1,17 +1,15 @@
 {
+  // The root compiles nothing itself (every package has its own tsconfig);
+  // these options are what ts-jest compiles the test suites with.
   "compilerOptions": {
     "module": "commonjs",
     "esModuleInterop": true,
-    "target": "es6",
-    "moduleResolution": "node",
-    "sourceMap": true,
-    "outDir": "dist",
-    "baseUrl": "/",
+    "target": "es2021",
     "lib": ["es2021"],
-    "declaration": true,
-    "declarationDir": "./dist",
+    "moduleResolution": "node",
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
     "types": ["jest", "node"]
   },
-  "include": ["src/**/*"],
-  "exclude": ["node_modules", "__tests__/**/*", "docs"]
+  "files": []
 }
