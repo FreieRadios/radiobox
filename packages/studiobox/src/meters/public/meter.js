@@ -256,7 +256,7 @@
       p.state === 'denied'
         ? 'Sendeplan: Anmeldung abgelehnt'
         : p.state === 'offline'
-          ? 'Sendeplan nicht erreichbar' + (p.rulesAt ? ' – Stand ' + hm(p.rulesAt) : '')
+          ? 'Sendeplan nicht erreichbar' + (p.rulesAt ? ' – Stand ' + when(p.rulesAt) : '')
           : '';
     return {
       // The name alone, for a view that shows it large.

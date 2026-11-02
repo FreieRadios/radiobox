@@ -1,3 +1,6 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { FetchLike } from '@freieradios/programme';
 import { BlyxaConfig } from '../../src/config/schema';
 import {
@@ -627,6 +630,67 @@ describe('ListenerFeed — the show a recording belongs to', () => {
     });
     // An hour early is a rehearsal, not the show.
     expect(t.feed.recordingShow(at(2026, 9, 30, 17))).toBeNull();
+    t.feed.stop();
+  });
+});
+
+describe('ListenerFeed — the rules cache on disk', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'feed-cache-'));
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('keeps the rules it fetched, and a box that starts without blyxa runs on them', async () => {
+    const cacheFile = path.join(dir, 'state', 'blyxa-cache.json');
+    const a = setup({ cacheFile });
+    a.blyxa.data.episodes = [
+      { id: 'ep-markt', slug: 'wochenmarkt', title: 'Stadtbäume', airDate: '2026-09-30' },
+    ];
+    a.feed.start();
+    await settle();
+    a.feed.stop();
+    const cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    expect(cache).toMatchObject({ version: 1, rulesAt: expect.any(Number) });
+    expect(cache.rules).toHaveLength(2);
+    expect(cache.episodes.rows).toHaveLength(1);
+
+    // The next start finds blyxa away (no network at all).
+    const b = setup({ cacheFile });
+    b.blyxa.setDown(true);
+    b.feed.start();
+    await settle();
+    expect(b.prog()).toMatchObject({
+      state: 'offline',
+      now: { slug: 'wochenmarkt' },
+      next: { slug: 'stadtgefluester' },
+      rulesAt: cache.rulesAt,
+    });
+    expect(b.feed.recordingShow(at(2026, 9, 30, 18, 30))).toMatchObject({
+      airing: { slug: 'wochenmarkt' },
+      episode: { id: 'ep-markt', title: 'Stadtbäume' },
+    });
+    expect(b.last()).toMatchObject({ state: 'offline', show: { slug: 'wochenmarkt' } });
+    expect(b.warns.some((w) => w.includes('unreachable'))).toBe(true);
+
+    // blyxa back: the next poll reads the rules again and the programme is ok.
+    b.blyxa.setDown(false);
+    await jest.advanceTimersByTimeAsync(46_000);
+    expect(b.prog().state).toBe('ok');
+    expect(b.last().state).toBe('ok');
+    b.feed.stop();
+  });
+
+  it('ignores an unreadable cache and starts pending', async () => {
+    const cacheFile = path.join(dir, 'blyxa-cache.json');
+    fs.writeFileSync(cacheFile, '{nope');
+    const t = setup({ cacheFile });
+    t.blyxa.setDown(true);
+    t.feed.start();
+    await settle();
+    expect(t.warns.some((w) => w.includes('unreadable'))).toBe(true);
+    expect(t.feed.programmeStatus()).toMatchObject({ now: null, next: null });
+    expect(t.feed.recordingShow(at(2026, 9, 30, 18, 30))).toBeNull();
     t.feed.stop();
   });
 });

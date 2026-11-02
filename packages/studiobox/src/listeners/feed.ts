@@ -1,3 +1,5 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { io } from 'socket.io-client';
 import {
   Airing,
@@ -44,6 +46,12 @@ import {
  * `relation:changed`, notifications without data); each one triggers a
  * debounced refetch of the small exports. A slow poll covers a socket that is
  * down.
+ *
+ * The last schedule rules and episodes are kept in a cache file
+ * (`blyxa.cacheFile`), so a box that starts without blyxa — or without any
+ * network — still knows the programme: now and next, the show a recording
+ * belongs to, and the repeats it has to play. The programme is then
+ * `offline` with the cache's `rulesAt` until blyxa answers.
  */
 
 export interface ListenerComment {
@@ -166,10 +174,16 @@ export class ListenerFeed {
   private rules: ScheduleRule[] = [];
   private rulesAt = 0;
   private rulesStale = false;
+  /** The rules as blyxa served them (what the cache file keeps). */
+  private rulesRows: unknown[] = [];
+  /** The rules are the cache's; blyxa has not answered since the start. */
+  private fromCache = false;
+  private cacheWarned = false;
   private slot: Airing | null = null;
   /** The `episodes` export as last read (yesterday to tomorrow), and when. */
   private episodes: EpisodeRow[] = [];
   private episodesAt = 0;
+  private episodesDoc: unknown = null;
   private programme: ProgrammeStatus = {
     state: 'pending',
     now: null,
@@ -220,6 +234,71 @@ export class ListenerFeed {
     });
     this.base = `/exports/${encodeURIComponent(opts.cfg.app)}`;
     this.state.pinned = !!opts.cfg.show;
+    this.loadCache();
+  }
+
+  /** The cache file's rules and episodes, if there is one and it reads. */
+  private loadCache(): void {
+    const file = this.opts.cfg.cacheFile;
+    if (!file || !fs.existsSync(file)) return;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (err) {
+      this.opts.log.warn(`blyxa: cache ${file} unreadable (${(err as Error).message}); ignored`);
+      return;
+    }
+    const c = raw as { version?: unknown; rulesAt?: unknown; rules?: unknown; episodes?: unknown };
+    if (!c || c.version !== 1 || !Array.isArray(c.rules)) {
+      this.opts.log.warn(`blyxa: cache ${file} has no rules; ignored`);
+      return;
+    }
+    this.rulesRows = c.rules;
+    this.rules = parseRules(c.rules);
+    this.rulesAt = typeof c.rulesAt === 'number' && Number.isFinite(c.rulesAt) ? c.rulesAt : 0;
+    this.rulesStale = true;
+    this.fromCache = this.rules.length > 0;
+    if (c.episodes) {
+      this.episodesDoc = c.episodes;
+      this.episodes = parseEpisodes(c.episodes);
+      // Old enough to be read again at the first chance.
+      this.episodesAt = 0;
+    }
+    this.opts.log.info(
+      `blyxa: programme from the cache of ${new Date(this.rulesAt).toISOString()} ` +
+        `(${this.rules.length} rules) until blyxa answers`
+    );
+  }
+
+  /** Keep what blyxa served, whole and renamed into place. */
+  private saveCache(): void {
+    const file = this.opts.cfg.cacheFile;
+    if (!file) return;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(
+        tmp,
+        JSON.stringify(
+          {
+            version: 1,
+            rulesAt: this.rulesAt,
+            rules: this.rulesRows,
+            episodesAt: this.episodesAt,
+            episodes: this.episodesDoc,
+          },
+          null,
+          2
+        )
+      );
+      fs.renameSync(tmp, file);
+      this.cacheWarned = false;
+    } catch (err) {
+      if (!this.cacheWarned) {
+        this.cacheWarned = true;
+        this.opts.log.warn(`blyxa: cannot write the cache ${file}: ${(err as Error).message}`);
+      }
+    }
   }
 
   status(): ListenerStatus {
@@ -250,6 +329,11 @@ export class ListenerFeed {
       `blyxa: programme and listener feedback from ${this.session.url} (${cfg.app})` +
         (cfg.show ? `, show pinned to "${cfg.show}"` : ', show from the schedule')
     );
+    // With cached rules the pages get a programme before blyxa answers.
+    if (this.rules.length) {
+      this.pickSlot();
+      this.updateProgramme();
+    }
     void this.refresh();
     const every = (ms: number, fn: () => void) => {
       const t = setInterval(fn, ms);
@@ -389,8 +473,14 @@ export class ListenerFeed {
     const p = programmeOf(this.rules, t);
     const live = p.now && !p.now.isRepeat ? p.now : null;
     const ep = live ? pickEpisode(this.episodes, live.slug, live, t) : null;
+    // Before blyxa's first answer: `pending` without rules, `offline` with
+    // the cache's (what is shown is the last thing blyxa said).
     const state: ProgrammeStatus['state'] =
-      this.state.state === 'connecting' ? 'pending' : this.state.state;
+      this.state.state === 'connecting'
+        ? this.fromCache
+          ? 'offline'
+          : 'pending'
+        : this.state.state;
     this.programme = {
       state,
       now: toProgrammeAiring(p.now),
@@ -450,13 +540,25 @@ export class ListenerFeed {
   private async fetchAll(): Promise<void> {
     const t = Date.now();
     const age = t - this.rulesAt;
+    let rulesError: unknown = null;
     if (age > RULES_MAX_AGE_MS || (this.rulesStale && age > RULES_MIN_AGE_MS)) {
-      const rows = await this.session.exportRows(this.opts.cfg.app, 'schedule-rules');
-      this.rules = parseRules(rows);
-      this.rulesAt = t;
-      this.rulesStale = false;
+      try {
+        const rows = await this.session.exportRows(this.opts.cfg.app, 'schedule-rules');
+        this.rulesRows = rows;
+        this.rules = parseRules(rows);
+        this.rulesAt = t;
+        this.rulesStale = false;
+        this.fromCache = false;
+        this.saveCache();
+      } catch (err) {
+        // With the cache's rules the show on air is still picked below; the
+        // error then says that blyxa is away.
+        if (!this.rules.length) throw err;
+        rulesError = err;
+      }
     }
     this.pickSlot();
+    if (rulesError) throw rulesError;
     const show = this.state.show;
     if (!show) {
       // A recording armed a few minutes early wants the coming episode.
@@ -502,9 +604,12 @@ export class ListenerFeed {
     const current = () =>
       this.state.show?.slug === show.slug && this.state.show.startMs === show.startMs;
     try {
-      const rows = parseEpisodes(await this.session.get(`${this.base}/episodes`));
+      const doc = await this.session.get(`${this.base}/episodes`);
+      const rows = parseEpisodes(doc);
       this.episodes = rows;
+      this.episodesDoc = doc;
       this.episodesAt = Date.now();
+      this.saveCache();
       const slot = this.slot && this.slot.slug === show.slug ? this.slot : null;
       const ep = pickEpisode(rows, show.slug, slot, this.opts.clock());
       let guide: EpisodeGuide | null = null;
@@ -540,7 +645,10 @@ export class ListenerFeed {
     if (t - this.episodesAt <= GUIDE_MAX_AGE_MS || t < this.guideRetryAt) return;
     this.episodesAt = t;
     try {
-      this.episodes = parseEpisodes(await this.session.get(`${this.base}/episodes`));
+      const doc = await this.session.get(`${this.base}/episodes`);
+      this.episodes = parseEpisodes(doc);
+      this.episodesDoc = doc;
+      this.saveCache();
     } catch {
       // A blyxa without the export: the recording is named by its show alone.
     }

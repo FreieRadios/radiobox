@@ -494,6 +494,10 @@ export interface BlyxaConfig {
    *  from the schedule and the clock — for a rehearsal outside the show's
    *  slot. Unset in a real session. The programme display is never pinned. */
   show?: string;
+  /** Where the last schedule rules and episodes are kept, so a box that
+   *  starts without blyxa (or without a network) still knows the programme.
+   *  Default: `blyxa-cache.json` beside the state file. */
+  cacheFile?: string;
 }
 
 /** Top-level operating mode.

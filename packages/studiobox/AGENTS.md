@@ -67,7 +67,10 @@ Live meters: `http://localhost:4445`.
   `stateFile`, `blyxa` (the connection to blyxa, the station's database:
   programme now/next, show-aware recordings, listener feedback and the
   episode guide; both modes; was `listeners` — an old block fails the load
-  with a pointer to `blyxa:`), `autoTrim` (Auto-Pegel), `output.backup.autoArm`,
+  with a pointer to `blyxa:`; `blyxa.cacheFile`, default `blyxa-cache.json`
+  beside the state file, keeps the last rules and episodes so a box that
+  starts without blyxa or without a network still has the programme —
+  `offline` with the cache's `rulesAt` until blyxa answers), `autoTrim` (Auto-Pegel), `output.backup.autoArm`,
   `output.musicFree` and `filePlayer.dirs[].musicFree`.
   `config/studiobox.flow8-session.example.yaml` is the preset for a talk
   session (4 mics, MAYA22 out, return, multitrack, roles, bed).

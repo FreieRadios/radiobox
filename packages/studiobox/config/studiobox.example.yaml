@@ -266,6 +266,8 @@ blyxa:
   password: '' # or set STUDIOBOX_BLYXA_PASSWORD in the environment
   pollSeconds: 45 # fallback when blyxa's change socket is down (30–300)
   # show: wochenmarkt # rehearsal only: pin the feedback/guide to a show slug
+  # cacheFile: blyxa-cache.json # the last rules and episodes, so a start without
+  #   blyxa (or a network) still has the programme; default: beside stateFile
 
 # Optional: a local audio file player exposed on the meters page. The configured
 # `dirs` appear in a folder dropdown; clicking a file decodes it to 48 kHz

@@ -532,11 +532,15 @@ function resolveMeters(raw: unknown, baseDir = process.cwd()): MetersConfig {
 
 /** The connection to blyxa. Off unless enabled; the password may come from
  *  the environment so it need not sit in the YAML. */
-function resolveBlyxa(raw: unknown): BlyxaConfig {
+function resolveBlyxa(raw: unknown, configDir: string, stateFile: string): BlyxaConfig {
   const r = isObj(raw) ? raw : {};
   const str = (v: unknown, d = ''): string => (typeof v === 'string' && v.trim() ? v.trim() : d);
   const show = str(r.show);
+  const cacheFile = str(r.cacheFile)
+    ? path.resolve(configDir, str(r.cacheFile))
+    : path.join(path.dirname(stateFile), 'blyxa-cache.json');
   return {
+    cacheFile,
     enabled: !!r.enabled,
     url: str(r.url),
     app: str(r.app),
@@ -645,6 +649,10 @@ export function loadConfig(opts: LoadOptions = {}): StudioboxConfig {
   const mode: Mode = root.mode === 'playout' ? 'playout' : 'live';
   const filePlayer = resolveFilePlayer(root.filePlayer);
   const output = resolveOutput(root.output);
+  const stateFile =
+    typeof root.stateFile === 'string' && root.stateFile.trim()
+      ? path.resolve(path.dirname(configPath), root.stateFile.trim())
+      : path.resolve(path.dirname(configPath), 'session-state.json');
   const cfg = {
     ...root,
     mode,
@@ -656,11 +664,8 @@ export function loadConfig(opts: LoadOptions = {}): StudioboxConfig {
     lookahead: resolveLookahead(root.lookahead),
     airDelay: resolveAirDelay(root.airDelay),
     meters: resolveMeters(root.meters, path.dirname(configPath)),
-    blyxa: resolveBlyxa(root.blyxa),
-    stateFile:
-      typeof root.stateFile === 'string' && root.stateFile.trim()
-        ? path.resolve(path.dirname(configPath), root.stateFile.trim())
-        : path.resolve(path.dirname(configPath), 'session-state.json'),
+    blyxa: resolveBlyxa(root.blyxa, path.dirname(configPath), stateFile),
+    stateFile,
   } as unknown as StudioboxConfig;
   // Playout-only machines don't capture; the capture block then only supplies
   // the block clock (sample rate / block size) and may be omitted entirely.
