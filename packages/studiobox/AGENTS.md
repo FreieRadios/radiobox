@@ -49,6 +49,21 @@ without any programme). `config/studiobox.recorder.example.yaml` is the
 preset. The `recording` command arms/disarms; a dead ffmpeg reopens the
 segment under a new name so nothing written is lost.
 
+**Repeats from the programme** (`filePlayer.repeats`, `src/repeats.ts`,
+2026-11-02; both pipelines): every repeat airing in blyxa's rules within
+`horizonHours` is scheduled beside the timestamped files, playing the
+recording of its original airing found by the original's wall-clock stamp
+(`originalStamp`: `startHour - repeatOffset` on the wall clock, so a clock
+change does not move it) in the folders `dirs` names (labels of
+`filePlayer.dirs`; the recorder's names `studiobox-<stamp>-<slug>.*`, the
+classic `<prefix>-<stamp>-<Name>.*`; slug and lossless preferred). A
+timestamped file within a minute of the repeat's start is the override
+(`mergeSchedule`); a repeat carries `endMs` and the player stops on the
+slot (`stopAt`). Missing recordings go to `/scheduled` as `missing` (the
+modal lists them with ⚠) and to the log once, 6 h ahead. This replaces
+Liquidsoap's play-by-filename plus the autopilot's timestamped repeat
+copies. Tests: `__tests__/repeats.test.ts`.
+
 **Publish** (`publish:` block, `src/publish.ts`, `@freieradios/publish`):
 every closed recording goes to Nextcloud (WebDAV, `format: flac|mp3`) and/or
 WeLocal (the MP3, `status: publish|draft`), each target on its own, retried

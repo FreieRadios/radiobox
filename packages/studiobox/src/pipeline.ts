@@ -21,13 +21,14 @@ import { BYTES_PER_SAMPLE, interleave, interleaveStereo } from './audio/format';
 import { AirStatus, Graph, MeterSnapshot } from './dsp/graph';
 import { MeterServer } from './meters/server';
 import { ListenerFeed, RecordingShow } from './listeners/feed';
-import { Scheduler } from './schedule';
+import { ScheduleEntry, Scheduler } from './schedule';
 import { SetupSession, SetupStatus } from './setup/session';
 import { applySettings, settingsOf } from './setup/measure';
 import { SessionState, cleanName, loadState, saveState } from './setup/state';
 import { resolveChannelColor } from './config/load';
 import { PublishQueue } from '@freieradios/publish';
 import { buildPublish, enqueueRecording, summarize } from './publish';
+import { RepeatSource, mergeSchedule } from './repeats';
 import { makeLog } from './util/log';
 
 const log = makeLog('pipeline');
@@ -132,6 +133,8 @@ export class Pipeline {
   private bedPlayer: FilePlayer | null = null;
   private bed: BedDeck | null = null;
   private scheduler: Scheduler | null;
+  private repeats: RepeatSource | null = null;
+  private stopTimer: NodeJS.Timeout | null = null;
   private setup: SetupSession;
   private setupApplied = false;
   private state: SessionState;
@@ -370,11 +373,33 @@ export class Pipeline {
     // is cued a few seconds ahead and the player starts it on the sample that
     // airs at the timestamp (so a jingle stamped 13:00:00 airs at 13:00:00,
     // i.e. leaves the player D early in wall time).
+    // Repeats from the programme: the recording of the original airing,
+    // scheduled beside the timestamped files (see repeats.ts).
+    const rp = cfg.filePlayer?.repeats;
+    if (rp?.enabled && this.blyxa && this.fileDirs && cfg.filePlayer) {
+      const feed = this.blyxa;
+      const dirs = cfg.filePlayer.dirs;
+      const folders = rp.dirs.length
+        ? rp.dirs.map((l) => dirs.findIndex((d) => d.label === l)).filter((i) => i >= 0)
+        : dirs.map((_, i) => i);
+      this.repeats = new RepeatSource({
+        airings: (from, to) => feed.repeatsBetween(from, to),
+        dirs: this.fileDirs,
+        folders,
+        horizonMs: rp.horizonHours * 3_600_000,
+        now: () => Date.now() + this.musicDelayMs(),
+        log: makeLog('repeats'),
+      });
+      this.meters?.onListMissingRepeats(() => this.repeats!.missing());
+    }
     this.scheduler =
       cfg.filePlayer?.enabled && cfg.filePlayer.autoPlay.enabled
         ? new Scheduler(
             cfg.filePlayer.autoPlay,
-            () => this.fileDirs?.scheduled() ?? [],
+            () => {
+              const files = this.fileDirs?.scheduled() ?? [];
+              return this.repeats ? mergeSchedule(files, this.repeats.entries()) : files;
+            },
             (e) => this.onScheduledStart(e),
             log,
             { now: () => Date.now() + this.musicDelayMs(), leadMs: CUE_LEAD_MS }
@@ -949,17 +974,37 @@ export class Pipeline {
   /** The scheduler cues a file. A scheduled file opens the show: the
    *  recording is armed with it, so its start is never lost because nobody
    *  pressed the button (2026-10-07: the first 2 minutes). */
-  private onScheduledStart(e: { folder: number; name: string; playAtMs: number }): void {
+  private onScheduledStart(e: ScheduleEntry): void {
     const resolved = this.resolveFile(e.folder, e.name);
     if (!resolved) {
       log.warn(`scheduled file vanished before start: ${e.name}`);
       return;
     }
     this.filePlayer?.cue(resolved, e.playAtMs);
+    this.stopAt(e, resolved);
     if (this.cfg.output.backup.autoArm && this.recorder && !this.recordingArmed) {
       log.info(`recording armed by the schedule (${e.name})`);
       this.startRecording();
     }
+  }
+
+  /** A repeat ends on its slot (an on-air time): stop the file then, unless
+   *  something else plays by that time. */
+  private stopAt(e: ScheduleEntry, resolved: string): void {
+    if (this.stopTimer) clearTimeout(this.stopTimer);
+    this.stopTimer = null;
+    if (!e.endMs || !this.filePlayer) return;
+    const player = this.filePlayer;
+    this.stopTimer = setTimeout(
+      () => {
+        this.stopTimer = null;
+        if (player.playing !== resolved) return;
+        log.info(`repeat of ${e.show ?? e.name} ends with its slot`);
+        this.playQueue?.stop(this.cfg.filePlayer?.fadeOutMs ?? 0);
+      },
+      Math.max(0, e.endMs - (Date.now() + this.musicDelayMs()))
+    );
+    this.stopTimer.unref?.();
   }
 
   /** Whether a playing file comes from a folder marked `musicFree`. */
@@ -1370,6 +1415,7 @@ export class Pipeline {
     if (this.trimTimer) clearInterval(this.trimTimer);
     this.loopDelay?.disable();
     this.scheduler?.stop();
+    if (this.stopTimer) clearTimeout(this.stopTimer);
     this.blyxa?.stop();
     this.publish?.stop();
     this.listen?.stopAll();

@@ -7,7 +7,7 @@ One repository, three packages, one installer:
 | Package | What it is |
 | --- | --- |
 | [`packages/radiobox`](packages/radiobox/README.md) | The classic library and the **autopilot**: the programme (an xlsx sheet or blyxa) as a slot grid, the stream recorder, the schedule exporter, publishing to WeLocal, Nextcloud and FTP. |
-| [`packages/studiobox`](packages/studiobox/README.md) | **studiobox**, the live multichannel auto-mixer with a buffered on-air chain, recordings, streams and the web views for technician, host, guests and listeners — and its low-footprint `mode: playout` for a Pi at the desk. |
+| [`packages/studiobox`](packages/studiobox/README.md) | **studiobox**, the live multichannel auto-mixer with a buffered on-air chain, recordings, streams and the web views for technician, host, guests and listeners — and its other roles: `mode: playout` (repeats and jingles on a Pi at the desk) and `mode: recorder` (the station's recorder and publisher: one file per airing, MP3, WeLocal and Nextcloud). |
 | [`packages/programme`](packages/programme/README.md) | `@freieradios/programme`: the station's programme as blyxa serves it, the schedule rules and what airs when. Shared by the other two. |
 | [`packages/publish`](packages/publish/README.md) | `@freieradios/publish`: Nextcloud, WeLocal and FTP clients and a persisted queue that retries every target on its own. Shared. |
 | [`station/`](station/README.md) | Turns a machine into a studiobox station: systemd, studio WLAN, Icecast, Nextcloud sync, health page, kiosk, relay box. |

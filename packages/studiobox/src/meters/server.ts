@@ -10,6 +10,7 @@ import { PublishJob } from '@freieradios/publish';
 import { ListenerStatus } from '../listeners/feed';
 import { ProgrammeStatus } from '../listeners/programme';
 import { ScheduleEntry } from '../schedule';
+import { MissingRepeat } from '../repeats';
 import { RolesConfig } from '../config/schema';
 import { LOGO_TYPES } from '../config/load';
 import { pickLanAddress } from '../util/lan';
@@ -192,6 +193,7 @@ export class MeterServer {
     null;
   private onFolders: (() => FolderEntry[]) | null = null;
   private onScheduled: (() => ScheduleEntry[]) | null = null;
+  private onMissingRepeats: (() => MissingRepeat[]) | null = null;
   private onResolve: ((folder: number, name: string) => string | null) | null = null;
   private onQueue: (() => QueueItem[]) | null = null;
   private onListeners: (() => ListenerStatus) | null = null;
@@ -260,8 +262,9 @@ export class MeterServer {
           });
       } else if (url === '/scheduled') {
         const scheduled = this.onScheduled ? this.onScheduled() : [];
+        const missing = this.onMissingRepeats ? this.onMissingRepeats() : [];
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ scheduled, now: Date.now() }));
+        res.end(JSON.stringify({ scheduled, missing, now: Date.now() }));
       } else if (url === '/preview') {
         this.servePreview(req, res);
       } else {
@@ -547,6 +550,12 @@ export class MeterServer {
   /** Register the provider for the `/scheduled` upcoming-files listing. */
   onListScheduled(fn: () => ScheduleEntry[]): void {
     this.onScheduled = fn;
+  }
+
+  /** Register the provider for repeats without a recording (shown with the
+   *  scheduled files, so a missing one is seen hours ahead). */
+  onListMissingRepeats(fn: () => MissingRepeat[]): void {
+    this.onMissingRepeats = fn;
   }
 
   /** Register the provider for the pending play list (sent on connect). */
@@ -1153,6 +1162,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  /* Einstellungen exists on a live box and on a recorder box (its publish queue). */
  body.playout:not(.recorder) .setonly{display:none}
  .recline{font-size:.9em;opacity:.85;padding:2px 12px}
+ #mlist li.missing .fname{color:var(--warn,#e6a700)}
  body:not(.listeners) .lisonly{display:none}
  /* Hörer:innen: released listener comments and a heart count from blyxa. Quiet
     by design — the host decides when to look: folded by default, no motion,
@@ -2488,12 +2498,18 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   mlist.innerHTML='<li class="none">lädt …</li>';
   fetch(withK('scheduled')).then(r=>r.json()).then(d=>{
    if(typeof d.now==='number')clockSkew=d.now-Date.now();
-   const up=(d.scheduled||[]).filter(e=>e.playAtMs>airNow()).sort((a,b)=>a.playAtMs-b.playAtMs);
+   // Timestamped files and the programme's repeats in one list; a repeat
+   // whose recording is missing is said as such, not left out.
+   const missing=(d.missing||[]).filter(e=>e.playAtMs>airNow()).map(e=>Object.assign({missing:true},e));
+   const up=(d.scheduled||[]).concat(missing).filter(e=>e.playAtMs>airNow()).sort((a,b)=>a.playAtMs-b.playAtMs);
    if(!up.length){mlist.innerHTML='<li class="none">Nichts geplant</li>';return;}
    mlist.innerHTML='';
    up.forEach(e=>{const li=document.createElement('li');
-    const fl=folderLabels.length>1?'<span class="fld">'+esc(folderLabels[e.folder]||'')+' / </span>':'';
-    li.innerHTML='<span class="fname">'+fl+esc(e.name)+'</span><span class="when">'+fmtWhen(e.playAtMs)+'</span>';
+    const fl=!e.missing&&folderLabels.length>1?'<span class="fld">'+esc(folderLabels[e.folder]||'')+' / </span>':'';
+    const what=e.missing?'⚠ Wdh. '+esc(e.show)+' – keine Aufnahme gefunden ('+esc(e.original)+')':
+     e.kind==='repeat'?'Wdh. '+esc(e.show)+' <small>'+fl+esc(e.name)+'</small>':fl+esc(e.name);
+    if(e.missing)li.className='missing';
+    li.innerHTML='<span class="fname">'+what+'</span><span class="when">'+fmtWhen(e.playAtMs)+'</span>';
     mlist.appendChild(li);});
   }).catch(()=>{mlist.innerHTML='<li class="none">Der Plan konnte nicht geladen werden</li>';});}
  // "Geräte verbinden" (technician): the role links as QR codes, the guest

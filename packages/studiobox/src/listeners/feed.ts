@@ -7,6 +7,7 @@ import {
   BlyxaSession,
   FetchLike,
   ScheduleRule,
+  airingsBetween,
   nowAndNext,
   parseRules,
 } from '@freieradios/programme';
@@ -331,6 +332,14 @@ export class ListenerFeed {
     if (!airing) return null;
     const ep = pickEpisode(this.episodes, airing.slug, airing, atMs);
     return { airing, episode: ep ? { id: ep.id, title: ep.title } : null };
+  }
+
+  /** Every repeat airing that begins in [fromMs, toMs), from the rules read
+   *  last (the cache's when blyxa is away). */
+  repeatsBetween(fromMs: number, toMs: number): Airing[] {
+    return airingsBetween(this.rules, fromMs, toMs).filter(
+      (a) => a.isRepeat && a.startMs >= fromMs && a.startMs < toMs
+    );
   }
 
   /** The airing on at `atMs` (and the next), from the rules read last. */

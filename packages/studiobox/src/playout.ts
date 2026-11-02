@@ -12,7 +12,8 @@ import { interleaveStereo } from './audio/format';
 import { MeterSnapshot } from './dsp/graph';
 import { MeterServer } from './meters/server';
 import { ListenerFeed } from './listeners/feed';
-import { Scheduler } from './schedule';
+import { ScheduleEntry, Scheduler } from './schedule';
+import { RepeatSource, mergeSchedule } from './repeats';
 import { makeLog } from './util/log';
 
 const log = makeLog('playout');
@@ -50,6 +51,8 @@ export class PlayoutPipeline {
    *  (see ListenerFeed). */
   private blyxa: ListenerFeed | null = null;
   private scheduler: Scheduler | null;
+  private repeats: RepeatSource | null = null;
+  private stopTimer: NodeJS.Timeout | null = null;
   private outL: Float32Array;
   private outR: Float32Array;
   private metersTimer: NodeJS.Timeout | null = null;
@@ -143,11 +146,34 @@ export class PlayoutPipeline {
       this.meters?.onListListeners(() => feed.status());
       this.meters?.onListProgramme(() => feed.programmeStatus());
     }
+    // Repeats from the programme: the recording of the original airing,
+    // scheduled beside the timestamped files (see repeats.ts).
+    const rp = cfg.filePlayer.repeats;
+    if (rp?.enabled && this.blyxa) {
+      const feed = this.blyxa;
+      const all = cfg.filePlayer.dirs.map((_, i) => i);
+      const folders = rp.dirs.length
+        ? rp.dirs
+            .map((l) => cfg.filePlayer!.dirs.findIndex((d) => d.label === l))
+            .filter((i) => i >= 0)
+        : all;
+      this.repeats = new RepeatSource({
+        airings: (from, to) => feed.repeatsBetween(from, to),
+        dirs: this.fileDirs,
+        folders,
+        horizonMs: rp.horizonHours * 3_600_000,
+        log: makeLog('repeats'),
+      });
+      this.meters?.onListMissingRepeats(() => this.repeats!.missing());
+    }
     this.scheduler = cfg.filePlayer.autoPlay.enabled
       ? new Scheduler(
           cfg.filePlayer.autoPlay,
-          () => this.fileDirs.scheduled(),
-          (e) => this.playScheduled(e.folder, e.name),
+          () =>
+            this.repeats
+              ? mergeSchedule(this.fileDirs.scheduled(), this.repeats.entries())
+              : this.fileDirs.scheduled(),
+          (e) => this.playScheduled(e),
           log
         )
       : null;
@@ -155,13 +181,32 @@ export class PlayoutPipeline {
     this.outR = new Float32Array(cfg.capture.blockSize);
   }
 
-  private playScheduled(folder: number, name: string): void {
-    const resolved = this.fileDirs.resolve(folder, name);
+  private playScheduled(e: ScheduleEntry): void {
+    const resolved = this.fileDirs.resolve(e.folder, e.name);
     if (!resolved) {
-      log.warn(`scheduled file vanished before start: ${name}`);
+      log.warn(`scheduled file vanished before start: ${e.name}`);
       return;
     }
     this.filePlayer.play(resolved);
+    this.stopAt(e, resolved, Date.now());
+  }
+
+  /** A repeat ends on its slot: stop the file then, unless something else
+   *  plays by that time. */
+  private stopAt(e: ScheduleEntry, resolved: string, nowMs: number): void {
+    if (this.stopTimer) clearTimeout(this.stopTimer);
+    this.stopTimer = null;
+    if (!e.endMs) return;
+    this.stopTimer = setTimeout(
+      () => {
+        this.stopTimer = null;
+        if (this.filePlayer.playing !== resolved) return;
+        log.info(`repeat of ${e.show ?? e.name} ends with its slot`);
+        this.playQueue.stop(this.cfg.filePlayer?.fadeOutMs ?? 0);
+      },
+      Math.max(0, e.endMs - nowMs)
+    );
+    this.stopTimer.unref?.();
   }
 
   /** Handle a control message from the web UI. */
@@ -290,6 +335,7 @@ export class PlayoutPipeline {
     this.stopping = true;
     if (this.metersTimer) clearInterval(this.metersTimer);
     this.scheduler?.stop();
+    if (this.stopTimer) clearTimeout(this.stopTimer);
     this.blyxa?.stop();
     this.meters?.stop();
     this.filePlayer.shutdown();

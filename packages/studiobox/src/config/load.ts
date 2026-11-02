@@ -16,6 +16,7 @@ import {
   BlyxaConfig,
   PublishConfig,
   RecorderConfig,
+  RepeatsConfig,
   LookaheadConfig,
   MetersConfig,
   Mode,
@@ -341,6 +342,7 @@ function resolveFilePlayer(raw: unknown): FilePlayerConfig | undefined {
     autoPlay: resolveAutoPlay(raw.autoPlay),
     bed: resolveBed(raw.bed),
     streams: resolveStreams(raw.streams),
+    repeats: resolveRepeats(raw.repeats),
     processing,
   };
 }
@@ -599,6 +601,15 @@ function resolvePublish(raw: unknown, configDir: string, stateFile: string): Pub
   };
 }
 
+function resolveRepeats(raw: unknown): RepeatsConfig {
+  const r = isObj(raw) ? raw : {};
+  return {
+    enabled: !!r.enabled,
+    dirs: Array.isArray(r.dirs) ? r.dirs.map(String) : [],
+    horizonHours: Math.min(24 * 14, Math.max(1, finite(r.horizonHours, 36))),
+  };
+}
+
 function resolveAutomix(raw: unknown): AutomixConfig {
   const r = isObj(raw) ? raw : {};
   return {
@@ -756,6 +767,17 @@ function validate(cfg: StudioboxConfig, file: string): void {
     }
     if (!pub.nextcloud.enabled && !pub.welocal.enabled)
       fail('publish is enabled but neither publish.nextcloud nor publish.welocal is');
+  }
+  const fp = cfg.filePlayer;
+  const rep = fp?.repeats;
+  if (fp && rep?.enabled) {
+    if (!fp.enabled) fail('filePlayer.repeats needs filePlayer.enabled');
+    if (!bx.enabled) fail('filePlayer.repeats needs blyxa (the repeats come from its rules)');
+    const labels = new Set(fp.dirs.map((d) => d.label));
+    for (const l of rep.dirs) {
+      if (!labels.has(l))
+        fail(`filePlayer.repeats.dirs names no folder of filePlayer.dirs: "${l}"`);
+    }
   }
   if (cfg.mode === 'recorder') {
     // A line input or a stream into per-airing files; no DSP, no outputs.

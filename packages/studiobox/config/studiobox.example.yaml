@@ -318,6 +318,19 @@ filePlayer:
   # of the folders above starts playing automatically when that local
   # wallclock time arrives, preempting whatever is playing. The web page
   # marks upcoming files and shows the next pending start.
+  # Repeats from the programme (needs blyxa): every rerun in blyxa's rules
+  # plays the recording of its original airing, found by the original's
+  # YYYYMMDD-HHMMSS stamp in the name (studiobox-<stamp>-<slug>.flac, as the
+  # recorder role writes them) in the folders named here — the recordings
+  # folder, or a Nextcloud folder the recorder uploads to. A timestamped file
+  # within a minute of the repeat's start is the override. A repeat ends on
+  # its slot. Missing recordings are listed under "Geplante Sendungen" and
+  # warned about hours ahead. The rules are cached on disk, so repeats air
+  # without a network.
+  repeats:
+    enabled: false
+    dirs: [] # labels of filePlayer.dirs to search; empty: all of them
+    horizonHours: 36
   autoPlay:
     enabled: false
     scanSeconds: 10 # folder rescan interval

@@ -447,6 +447,22 @@ export interface StreamSourceConfig {
 
 export type StreamFormatName = 'mp3' | 'ogg' | 'flac' | 'aac';
 
+/** Repeats from the programme (`filePlayer.repeats`): every repeat airing
+ *  in blyxa's rules within `horizonHours` is scheduled like a timestamped
+ *  file, playing the recording of its original airing found in `dirs` by
+ *  the original's `YYYYMMDD-HHMMSS` stamp (the recorder role's names,
+ *  `studiobox-<stamp>-<slug>.flac`). A timestamped file within a minute of
+ *  the repeat's start is the override. Needs `blyxa` (the rules come from
+ *  it, cached on disk, so this works without a network). */
+export interface RepeatsConfig {
+  enabled: boolean;
+  /** Labels of `filePlayer.dirs` to look for recordings in (the recordings
+   *  folder, the Nextcloud folder). Empty: every folder. */
+  dirs: string[];
+  /** How far ahead repeats are scheduled and missing recordings reported. */
+  horizonHours: number;
+}
+
 export interface FilePlayerConfig {
   enabled: boolean;
   /** Browsable root directories; only audio files directly inside are exposed. */
@@ -470,6 +486,10 @@ export interface FilePlayerConfig {
   bed: BedConfig;
   /** Network streams, listed as a folder "Streams" (see StreamSourceConfig). */
   streams: StreamSourceConfig[];
+  /** Repeats from the programme: a rerun in blyxa's rules plays the
+   *  recording of its original airing (see `src/repeats.ts`). Off when
+   *  absent (tests build configs by hand); the loader fills it. */
+  repeats?: RepeatsConfig;
   /** Music-style processing (leveler/gain) applied to the decoded audio. */
   processing: ChannelProcessing;
 }

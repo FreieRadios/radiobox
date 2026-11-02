@@ -36,6 +36,13 @@ export interface ScheduleEntry {
   name: string;
   /** Epoch milliseconds of the moment the file should start playing. */
   playAtMs: number;
+  /** A repeat from the programme (see `repeats.ts`) ends on its slot: the
+   *  player stops here. Absent for a timestamped file (plays to its end). */
+  endMs?: number;
+  /** `repeat`: an airing from blyxa's rules; absent: a timestamped file. */
+  kind?: 'repeat';
+  /** The show, for a repeat. */
+  show?: string;
 }
 
 const TIMESTAMP_RE = /(\d{8})-(\d{6})/;
