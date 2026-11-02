@@ -6,8 +6,8 @@
   "description": "The classic radiobox toolbox: the programme (sheet or blyxa) as a slot grid, the stream recorder, the schedule exporter and the autopilot that publishes to WeLocal, Nextcloud and FTP.",
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsc -p ../programme && tsc",
-    "typecheck": "tsc -p ../programme && tsc --noEmit",
+    "build": "tsc -p ../programme && tsc -p ../publish && tsc",
+    "typecheck": "tsc -p ../programme && tsc -p ../publish && tsc --noEmit",
     "test": "jest --config ../../jest.config.ts --rootDir ../.. packages/radiobox",
     "play": "nodemon -e ts --exec 'ts-node' src/index.ts",
     "record": "ts-node src/examples/record.ts",
@@ -21,8 +21,8 @@
   },
   "dependencies": {
     "@freieradios/programme": "0.1.0",
+    "@freieradios/publish": "0.1.0",
     "axios": "^1.18.0",
-    "basic-ftp": "^5.2.0",
     "dotenv": "^16.4.5",
     "luxon": "^3.4.4",
     "node-osc": "^9.1.4",

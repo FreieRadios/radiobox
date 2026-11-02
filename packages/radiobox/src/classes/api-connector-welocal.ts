@@ -1,5 +1,5 @@
 import * as fs from 'node:fs';
-import axios from 'axios';
+import { WelocalClient } from '@freieradios/publish';
 import {
   AudioUploadProps,
   TimeSlot,
@@ -25,6 +25,9 @@ export default class ApiConnectorWelocal {
 
   uploadFilePath: string;
   config: UploadConfig;
+  /** The CMMS calls themselves (packages/publish); this class adds the
+   *  schedule, the file names and the upload log. */
+  readonly client: WelocalClient;
   schedule: BroadcastSchedule;
   logs: UploadLogEntry[];
   logPath = 'logs';
@@ -43,6 +46,7 @@ export default class ApiConnectorWelocal {
         'X-CMMS-API-AUTH-KEY': props.token,
       },
     };
+    this.client = new WelocalClient({ url: this.baseUrl, token: props.token });
 
     this.logFile = props.logFile;
     this.logPath = getPath(this.logPath);
@@ -168,96 +172,36 @@ export default class ApiConnectorWelocal {
   }
 
   doUpload = async (sourceFile: string, uploadSlot: UploadSlot) => {
-    await this.uploadFileToUrl(sourceFile, uploadSlot.uploadUrl).catch((err) => {
-      throw err.message;
-    });
-    const finished = await this.finalizeUpload(uploadSlot.mediaId).catch((err) => {
-      throw err.message;
-    });
-    return finished;
+    await this.uploadFileToUrl(sourceFile, uploadSlot.uploadUrl);
+    return this.finalizeUpload(uploadSlot.mediaId);
   };
 
-  prepareUpload = async (
+  prepareUpload = (
     targetFile: string,
     postTitle: string,
-    postStatus: string,
+    postStatus: 'draft' | 'publish',
     uploadCategories: string[]
-  ): Promise<UploadSlot> => {
-    const postData = {
-      file_name: targetFile,
-      post_title: postTitle,
-      post_status: postStatus,
-      metadata: {
-        categories: uploadCategories,
-      },
-    };
-
-    const response = await axios
-      .post(this.baseUrl + this.prepareUploadRoute, postData, this.config)
-      .catch((e) => {
-        throw e;
-      });
-
-    if (!response.data.upload_url) {
-      throw 'Could not retrieve upload_url';
-    }
-
-    return {
-      uploadUrl: response.data.upload_url,
-      mediaId: response.data.media_id,
-    };
-  };
-
-  uploadFileToUrl = async (sourceFile: string, uploadUrl: string) => {
-    const file = fs.readFileSync(sourceFile, {});
-    return axios({
-      method: 'put',
-      url: uploadUrl, //API url
-      data: file, // Buffer
-      headers: {
-        'Content-Type': 'audio/mpeg',
-        ...this.config.headers,
-      },
-      maxContentLength: Infinity,
-      maxBodyLength: Infinity,
+  ): Promise<UploadSlot> =>
+    this.client.prepare({
+      fileName: targetFile,
+      postTitle,
+      postStatus,
+      categories: uploadCategories,
     });
-  };
 
-  finalizeUpload = async (mediaId) => {
+  uploadFileToUrl = (sourceFile: string, uploadUrl: string) =>
+    this.client.put(sourceFile, uploadUrl);
+
+  /** Resolves with the finalize answer's headers, as the log wants them. */
+  finalizeUpload = async (mediaId: string) => {
     console.log('[welocal] Finalize media id' + mediaId);
-    return axios.post(
-      this.baseUrl + this.finalizeUploadRoute,
-      {
-        media_id: mediaId,
-      },
-      this.config
-    );
+    const { uploadedAt } = await this.client.finalize(mediaId);
+    return { headers: { date: uploadedAt } };
   };
 
-  updateMediaStatus = async (public_media_id: number) => {
-    return axios.post(
-      this.baseUrl + this.setMediaStatusRoute.replace(':public_media_id', String(public_media_id)),
-      {
-        status: 'publish',
-      },
-      this.config
-    );
-  };
+  updateMediaStatus = (public_media_id: number) => this.client.setMediaStatus(public_media_id);
 
-  updatePostStatus = async (post_id: number) => {
-    return axios.post(
-      this.baseUrl + this.setPostStatusRoute.replace(':post_id', String(post_id)),
-      {
-        status: 'publish',
-      },
-      this.config
-    );
-  };
+  updatePostStatus = (post_id: number) => this.client.setPostStatus(post_id);
 
-  encodePost = async (kind: string, post_id: number) => {
-    return axios.get(
-      this.baseUrl + this.encodeRoute.replace(':kind', kind).replace(':post_id', String(post_id)),
-      this.config
-    );
-  };
+  encodePost = (kind: string, post_id: number) => this.client.encode(kind, post_id);
 }

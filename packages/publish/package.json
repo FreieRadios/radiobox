@@ -1,0 +1,24 @@
+{
+  "name": "@freieradios/publish",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Publishing a station's recordings: Nextcloud (WebDAV), WeLocal (CMMS API) and FTP clients, and a persisted queue that retries every target on its own, so the boxes can run WeLocal and Nextcloud side by side.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "jest --config ../../jest.config.ts --rootDir ../.. packages/publish"
+  },
+  "dependencies": {
+    "basic-ftp": "^5.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.9",
+    "typescript": "^5.5.3"
+  }
+}

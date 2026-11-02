@@ -20,17 +20,18 @@
     "typescript": "^5.5.3"
   },
   "scripts": {
-    "postinstall": "tsc -p packages/programme",
-    "build": "tsc -p packages/programme && yarn workspace @freieradios/radiobox build && yarn workspace @freieradios/studiobox build",
+    "postinstall": "tsc -p packages/programme && tsc -p packages/publish",
+    "build": "tsc -p packages/programme && tsc -p packages/publish && yarn workspace @freieradios/radiobox build && yarn workspace @freieradios/studiobox build",
     "build:programme": "tsc -p packages/programme",
-    "typecheck": "tsc -p packages/programme && yarn workspace @freieradios/radiobox typecheck && yarn workspace @freieradios/studiobox typecheck",
+    "typecheck": "tsc -p packages/programme && tsc -p packages/publish && yarn workspace @freieradios/radiobox typecheck && yarn workspace @freieradios/studiobox typecheck",
     "test": "jest",
     "test-coverage": "jest --coverage",
     "format": "prettier --write \"packages/*/{src,__tests__,test-support}/**/*.{ts,json,md}\"",
     "format:check": "prettier --check \"packages/*/{src,__tests__,test-support}/**/*.{ts,json,md}\"",
     "autopilot": "yarn workspace @freieradios/radiobox autopilot",
     "dev": "yarn workspace @freieradios/radiobox dev",
-    "schedule:parity": "yarn workspace @freieradios/radiobox schedule:parity"
+    "schedule:parity": "yarn workspace @freieradios/radiobox schedule:parity",
+    "build:publish": "tsc -p packages/publish"
   },
   "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
 }

@@ -10,7 +10,7 @@ import {
 } from '../types/types';
 import BroadcastSchedule from './broadcast-schedule';
 import { vd } from '../helper/helper';
-import { Client } from 'basic-ftp';
+import { FtpClient } from '@freieradios/publish';
 import 'dotenv/config';
 import * as process from 'node:process';
 
@@ -169,23 +169,19 @@ export default class ScheduleExport {
   }
 
   async toFTP(verbose?) {
-    const client = new Client();
-    client.ftp.verbose = verbose || false;
     const sourceFile = `${this.outDir}/${this.getFilename()}.json`;
     const targetFile = `${process.env.FTP_REMOTE_PATH}/${this.getFilename()}.json`;
     try {
-      await client.access({
+      await new FtpClient({
         host: process.env.FTP_HOST,
         user: process.env.FTP_USER,
         password: process.env.FTP_PASSWORD,
         secure: process.env.FTP_SECURE === 'true',
-      });
-      // console.log(await client.list());
-      await client.uploadFrom(sourceFile, targetFile);
+        verbose: verbose || false,
+      }).upload(sourceFile, targetFile);
     } catch (err) {
       console.log(err);
     }
-    client.close();
   }
 
   toM3U(filterRepeat: boolean) {

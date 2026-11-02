@@ -16,7 +16,9 @@ It is a **Yarn 1 workspaces monorepo** (`packages/*`); the root is only the
 workspace. `packages/radiobox` is the classic radiobox library and autopilot,
 `packages/studiobox` the live multichannel auto-mixer that shares the stack
 but runs as its own long-lived service, `packages/programme` the shared
-programme package (blyxa client, schedule rules, now/next). studiobox also
+programme package (blyxa client, schedule rules, now/next) and
+`packages/publish` the shared publishing package (Nextcloud, WeLocal, FTP,
+retry queue). studiobox also
 has a low-footprint `mode: playout` (file player + web UI +
 timestamp-scheduled auto-play, no capture/DSP) that replaces the liquidsoap
 play-by-filename container on machines too small for the docker stack — see
@@ -49,10 +51,13 @@ Root (all workspaces):
 lives in that folder (copy from `.env.example` there), as do its data folders
 (`schema/`, `mp3/`, `repeat/`, `json/`).
 
-`packages/programme` (`@freieradios/programme`) is built by `postinstall` and
-`yarn build` (`yarn build:programme` alone); the code imports its `dist/`,
-while the root Jest config maps it to `packages/programme/src`, so tests need
-no build.
+`packages/programme` (`@freieradios/programme`) and `packages/publish`
+(`@freieradios/publish`: Nextcloud/WeLocal/FTP clients and the persisted
+publish queue, every target retried on its own so WeLocal and Nextcloud run
+side by side) are built by `postinstall` and `yarn build`
+(`yarn build:programme` / `yarn build:publish` alone); the code imports
+their `dist/`, while the root Jest config maps them to their `src`, so tests
+need no build.
 
 Target a specific workspace with `yarn workspace <name> <script>`, e.g.
 `yarn workspace @freieradios/studiobox test`. See
@@ -77,6 +82,7 @@ the tests on every push and pull request.
 radiobox/
 ├── packages/radiobox/       classic radiobox library (schema, schedule, recorder, autopilot); .env and data folders
 ├── packages/programme/      the programme from blyxa: device client, schedule rules, airings (shared)
+├── packages/publish/        Nextcloud, WeLocal and FTP clients + the persisted publish queue (shared)
 ├── packages/studiobox/      live multichannel auto-mixer and playout (see its own AGENTS.md)
 ├── station/                 installer: a machine becomes a studiobox station (systemd, WLAN, Icecast, Nextcloud, health)
 ├── liquidsoap/, icecast/    the earlier on-air stack (.liq presets, mounts) — being retired, see the plan
