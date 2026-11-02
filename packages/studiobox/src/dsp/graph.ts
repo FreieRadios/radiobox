@@ -115,6 +115,18 @@ export interface MeterSnapshot {
   priority?: { label: string; depthDb: number; active: boolean } | null;
   /** Air delay and Sendezeit. Absent in playout mode (no delay there). */
   air?: AirStatus;
+  /** The recorder role's state (`mode: recorder`); absent elsewhere. */
+  recorder?: {
+    armed: boolean;
+    show: string | null;
+    since: number | null;
+    file: string | null;
+    next: { name: string; startMs: number } | null;
+    /** The input's peak over the last second (dBFS), so silence is seen. */
+    peakDb: number;
+  } | null;
+  /** The publish queue's counts; null when publishing is off. */
+  publish?: { open: number; failed: number; lost: number; done: number; targets: string[] } | null;
   /** Music-return output (to the mixer's USB playback): true/false when
    *  configured, null when not. */
   musicReturn?: boolean | null;

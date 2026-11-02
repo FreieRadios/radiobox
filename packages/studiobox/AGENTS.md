@@ -34,6 +34,34 @@ music pairs ────────► gain ───┤                       
                                                     └─► /stream (Ogg/FLAC, MP3) · Abhören „Auf Sendung“
 ```
 
+## Roles (modes)
+
+`mode:` in the YAML picks what a box is: `live` (the mixer, default),
+`playout` (file player + scheduler on a small machine) and **`recorder`**
+(2026-11-02, `src/recorder.ts`): a line input or the station's stream
+(`capture.backend: stream`, `device` = the URL), no DSP, one FLAC per
+airing of the programme, rotated at the airing boundaries at block
+granularity, named and tagged by the show and episode (blyxa's rules, from
+the disk cache when blyxa is away), an MP3 beside it (`recorder.mp3`), both
+into the **publish queue**; `recorder.repeats` (default false), `padSeconds`
+(two files overlap around a boundary), `fallbackMinutes` (one file per hour
+without any programme). `config/studiobox.recorder.example.yaml` is the
+preset. The `recording` command arms/disarms; a dead ffmpeg reopens the
+segment under a new name so nothing written is lost.
+
+**Publish** (`publish:` block, `src/publish.ts`, `@freieradios/publish`):
+every closed recording goes to Nextcloud (WebDAV, `format: flac|mp3`) and/or
+WeLocal (the MP3, `status: publish|draft`), each target on its own, retried
+with back-off until it succeeds, in a queue file beside the state
+(`publish.queueFile`), so WeLocal and Nextcloud run side by side. Secrets
+from `STUDIOBOX_NEXTCLOUD_PASSWORD` / `STUDIOBOX_WELOCAL_TOKEN`. The queue
+is pushed to operators as `{type:'publish', jobs}`; Einstellungen lists it
+("Veröffentlichung": per target ✓ / error / waiting, "Jetzt erneut",
+"Entfernen" → `publishRetry` / `publishRemove`); the desk's `#recline` says
+what is recorded, what comes next and how many uploads are open. Snapshot:
+`recorder` (armed, show, since, file, next, peakDb) and `publish` (counts).
+Tests: `__tests__/recorder.test.ts`.
+
 ## Commands
 
 ```bash

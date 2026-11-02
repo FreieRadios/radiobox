@@ -6,6 +6,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { MeterSnapshot } from '../dsp/graph';
 import { FileEntry, FolderEntry } from '../audio/file-dirs';
 import { QueueItem } from '../audio/play-queue';
+import { PublishJob } from '@freieradios/publish';
 import { ListenerStatus } from '../listeners/feed';
 import { ProgrammeStatus } from '../listeners/programme';
 import { ScheduleEntry } from '../schedule';
@@ -151,6 +152,10 @@ export function isPreviewable(name: string): boolean {
  *   - { type: 'autoTrim', value: { label?, on } } Auto-Pegel for one mic (or all)
  *   - { type: 'setupStart', value?: { only: [label] } } start "Einmessen"
  *   - { type: 'setupFinish' | 'setupApply' | 'setupDiscard' | 'setupCancel' }
+ *  Recorder mode (`mode: recorder`): `recording` arms/disarms the box;
+ *   - { type: 'publishRetry', value: { id } }  try a queued file's failed targets now
+ *   - { type: 'publishRemove', value: { id } } drop it from the publish queue
+ *  The queue itself is pushed to operators as { type: 'publish', jobs }.
  *  Every connection has a role (tech | host | guest | spectator), taken from
  *  the `?k=<token>` of its WebSocket URL and announced as the first message,
  *  { type: 'hello', role, tz }; commands outside the role's allowlist are
@@ -190,6 +195,7 @@ export class MeterServer {
   private onResolve: ((folder: number, name: string) => string | null) | null = null;
   private onQueue: (() => QueueItem[]) | null = null;
   private onListeners: (() => ListenerStatus) | null = null;
+  private onPublish: (() => PublishJob[]) | null = null;
   private onProgramme: (() => ProgrammeStatus) | null = null;
   private onListenReq:
     | ((id: string, src: string, res: http.ServerResponse) => 'ok' | 'bad' | 'full')
@@ -277,6 +283,9 @@ export class MeterServer {
       }
       if (this.onListeners && isOperator(role)) {
         ws.send(JSON.stringify({ type: 'listeners', status: this.onListeners() }));
+      }
+      if (this.onPublish && isOperator(role)) {
+        ws.send(JSON.stringify({ type: 'publish', jobs: this.onPublish() }));
       }
       // Public information: every view shows what is on.
       if (this.onProgramme) {
@@ -562,6 +571,20 @@ export class MeterServer {
   /** Push listener feedback to every connected operator page. */
   broadcastListeners(status: ListenerStatus): void {
     const msg = JSON.stringify({ type: 'listeners', status });
+    for (const client of this.wss.clients) {
+      if (client.readyState !== WebSocket.OPEN) continue;
+      if (isOperator(this.roleOfWs.get(client) ?? 'spectator')) client.send(msg);
+    }
+  }
+
+  /** Register the provider for the publish queue (sent on connect). */
+  onListPublish(fn: () => PublishJob[]): void {
+    this.onPublish = fn;
+  }
+
+  /** Push the publish queue to every connected operator page. */
+  broadcastPublish(jobs: PublishJob[]): void {
+    const msg = JSON.stringify({ type: 'publish', jobs });
     for (const client of this.wss.clients) {
       if (client.readyState !== WebSocket.OPEN) continue;
       if (isOperator(this.roleOfWs.get(client) ?? 'spectator')) client.send(msg);
@@ -1127,6 +1150,9 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  .help .k{padding:1px 6px;border-radius:4px;background:var(--raised);font-weight:600;white-space:nowrap}
  .help .note{color:var(--muted)}
  body.playout .liveonly{display:none}
+ /* Einstellungen exists on a live box and on a recorder box (its publish queue). */
+ body.playout:not(.recorder) .setonly{display:none}
+ .recline{font-size:.9em;opacity:.85;padding:2px 12px}
  body:not(.listeners) .lisonly{display:none}
  /* Hörer:innen: released listener comments and a heart count from blyxa. Quiet
     by design — the host decides when to look: folded by default, no motion,
@@ -1275,7 +1301,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
     <div class="mgrp">
      <button id="schedBtn"><span class="mi" aria-hidden="true">⏰</span>Geplante Sendungen</button>
      <button id="connBtn" class="techonly"><span class="mi" aria-hidden="true">📱</span>Geräte verbinden</button>
-     <a id="setBtn" class="menulink techonly liveonly" href="/einstellungen"><span class="mi" aria-hidden="true">⚙&#xFE0F;</span>Einstellungen</a>
+     <a id="setBtn" class="menulink techonly setonly" href="/einstellungen"><span class="mi" aria-hidden="true">⚙&#xFE0F;</span>Einstellungen</a>
      <a id="mesBtn" class="menulink techonly liveonly" href="/einmessen"><span class="mi" aria-hidden="true">🎤</span>Einmessen</a>
     </div>
     <div class="mgrp viewgrp" role="group" aria-labelledby="mhView">
@@ -1292,6 +1318,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  </div>
 </header>
 <div id="setupLine" class="banner" role="status" style="display:none"></div>
+<div id="recline" class="recline" style="display:none"></div>
 <div id="prog" class="progline" style="display:none"><span id="progNow" class="pnow"></span><span id="progLeft" class="pleft"></span><span id="progNext" class="pnext"></span><span id="progNote" class="pnote"></span></div>
 <div id="say" class="sr" role="status"></div>
 <main class="content">
@@ -1966,6 +1993,15 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
  let recEndAt=0;
  const recEnding=()=>recording===false&&Date.now()-recEndAt<5000;
  function setRec(){setTog(rbtn,'tog rec hold',recording,'● Aufnahme läuft',recEnding()?'Aufnahme endet …':'Aufnahme aus','Die lokale Aufnahme (FLAC)',true);}
+ // Recorder box: what is being recorded, what comes next, the publish queue.
+ function setRecLine(s){const r=s.recorder||null,el=$('recline');if(!r){el.style.display='none';return;}
+  el.style.display='';const hm=ms=>hmFmt.format(new Date(ms));
+  let t=r.armed?(r.show?'Aufnahme: '+r.show+' seit '+hm(r.since):'Aufnahme bereit – wartet auf die nächste Sendung'):'Aufnahme aus – „Aufnahme“ schaltet sie scharf';
+  if(r.next)t+=' · danach '+r.next.name+' ab '+hm(r.next.startMs);
+  if(r.file)t+=' · '+r.file;
+  if(r.armed&&r.show&&r.peakDb<-60)t+=' · ⚠ Eingang still';
+  const p=s.publish;if(p)t+=' · Veröffentlichung: '+(p.open?p.open+' offen'+(p.failed?' ('+p.failed+' mit Fehler)':''):'nichts offen')+(p.lost?', '+p.lost+' Datei(en) fehlen':'');
+  if(el.textContent!==t)el.textContent=t;}
  holdBtn(rbtn,()=>recording===true,()=>{if(recording===null)return;
   recording=!recording;recEndAt=recording?0:Date.now();setRec();send({type:'recording',value:recording});},setRec,'Aufnahme beenden?');
  const sbtn=document.getElementById('ship');
@@ -2373,6 +2409,8 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
    // The help text only describes controls this box actually has.
    document.body.classList.toggle('playout',playoutOnly);
    document.body.classList.toggle('live',!playoutOnly);
+   document.body.classList.toggle('recorder',!!s.recorder);
+   setRecLine(s);
    mbtn.style.display=playoutOnly?'none':'';
    if(typeof s.micsMuted==='boolean'&&s.micsMuted!==muted){muted=s.micsMuted;setBtn();}
    if(s.recording!==recording){

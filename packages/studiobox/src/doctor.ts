@@ -161,7 +161,8 @@ function toolChecks(cfg: StudioboxConfig, env: Env): Check[] {
     (cfg.output.monitor.enabled && cfg.output.monitor.backend === 'alsa') ||
     (cfg.output.return.enabled && cfg.output.return.backend === 'alsa');
   if (alsa) {
-    if (cfg.mode === 'live') needs.push(['arecord', ['--version'], 'captures the mixer']);
+    if (cfg.mode !== 'playout' && cfg.capture.backend === 'alsa')
+      needs.push(['arecord', ['--version'], 'captures the mixer']);
     needs.push(['aplay', ['--version'], 'plays to the sound card']);
   }
   return needs.map(([tool, args, what]) => {
@@ -425,7 +426,7 @@ export function runDoctor(cfg: StudioboxConfig, env: Env = systemEnv()): Check[]
   const cards = cardsText ? parseCards(cardsText) : [];
   const alsaOut = (m: MonitorConfig) => m.enabled && m.backend === 'alsa';
 
-  if (cfg.mode === 'live' && cfg.capture.backend === 'alsa') {
+  if (cfg.mode !== 'playout' && cfg.capture.backend === 'alsa') {
     out.push(
       ...deviceCheck('capture', cfg.capture.device, 'capture', cfg.capture.channels, cards, env)
     );

@@ -56,6 +56,39 @@ export class Capture extends EventEmitter {
         ],
       };
     }
+    if (c.backend === 'stream') {
+      // A stream URL (the recorder role recording the station's stream):
+      // ffmpeg decodes it and reconnects by itself while the server is
+      // there; when it gives up, 'exit' lets the pipeline start it again.
+      return {
+        bin: 'ffmpeg',
+        args: [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-reconnect',
+          '1',
+          '-reconnect_streamed',
+          '1',
+          '-reconnect_on_network_error',
+          '1',
+          '-reconnect_delay_max',
+          '5',
+          '-i',
+          c.device,
+          '-vn',
+          '-ar',
+          String(c.sampleRate),
+          '-ac',
+          String(c.channels),
+          '-f',
+          'f32le',
+          '-acodec',
+          'pcm_f32le',
+          'pipe:1',
+        ],
+      };
+    }
     // PulseAudio/PipeWire: ffmpeg. Device options go BEFORE -i so they
     // configure the input (after -i they would apply to the output instead).
     return {

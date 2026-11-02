@@ -1,0 +1,67 @@
+# studiobox as the station's recorder (the classic radiobox autopilot as a
+# role): a line input from the desk — or the station's stream — written to
+# one FLAC per airing of the programme, an MP3 beside it, both published to
+# WeLocal and Nextcloud. No DSP, no outputs. Copy to studiobox.yaml.
+mode: recorder
+
+capture:
+  backend: alsa # alsa (arecord) | pulse | stream (ffmpeg decodes a URL)
+  device: plughw:CARD=UGM96,DEV=0 # or, with backend stream, http://stream.example.net/live
+  sampleRate: 48000
+  channels: 2
+  blockSize: 1024 # ~21 ms: how precisely a file starts on the airing's boundary
+  bufferMs: 2000
+  periodMs: 20
+
+output:
+  backup:
+    enabled: true
+    dir: /var/lib/studiobox/recordings
+    station: My Radio Station # ORGANIZATION tag
+  monitor: { enabled: false, backend: alsa, device: '' }
+  harbor: { enabled: false }
+
+recorder:
+  repeats: false # a rerun is a copy of a file the station already has
+  padSeconds: 0 # start every file this early and end it this late (two overlap then)
+  fallbackMinutes: 60 # without any programme: one file per hour
+  mp3: { enabled: true, kbps: 192 }
+
+# Where a closed recording goes. Every target is tried on its own and retried
+# (1, 5, 15 min, then hourly) until it succeeds; the file stays until each has it.
+publish:
+  enabled: true
+  # queueFile: publish-queue.json # default: beside stateFile
+  nextcloud:
+    enabled: true
+    url: https://cloud.example.net
+    username: recorder
+    password: '' # or STUDIOBOX_NEXTCLOUD_PASSWORD (an app password)
+    dir: Aufnahmen
+    format: flac # flac | mp3
+  welocal:
+    enabled: true
+    url: https://cms.example.net/api
+    token: '' # or STUDIOBOX_WELOCAL_TOKEN
+    status: publish # publish | draft
+  deleteAfter: false # delete the local files once every target has them
+
+# The programme: which show is on, so the files carry its name and episode.
+# Cached beside the state file, so a start without blyxa still records by it.
+blyxa:
+  enabled: true
+  url: https://blyxa.example.net
+  app: radioz-programm
+  username: studiobox
+  password: '' # or STUDIOBOX_BLYXA_PASSWORD
+  pollSeconds: 60
+
+meters:
+  enabled: true
+  port: 4445
+  fps: 4
+  roles:
+    enabled: true
+    tokens: { tech: '', host: '', guest: '', stream: '' } # pin them, see studiobox.example.yaml
+
+stateFile: /var/lib/studiobox/session-state.json

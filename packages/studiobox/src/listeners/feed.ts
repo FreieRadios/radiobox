@@ -7,6 +7,7 @@ import {
   BlyxaSession,
   FetchLike,
   ScheduleRule,
+  nowAndNext,
   parseRules,
 } from '@freieradios/programme';
 import { BlyxaConfig } from '../config/schema';
@@ -105,6 +106,16 @@ export type SocketFactory = (url: string, auth: (cb: (data: object) => void) => 
 
 const defaultSocket: SocketFactory = (url, auth) =>
   io(url, { auth, reconnectionDelayMax: 30_000 }) as unknown as SocketLike;
+
+/** What is on air at a moment, for the recorder role: the airing (live
+ *  only, unless repeats are wanted), the next one, its episode, and whether
+ *  there is a programme at all. */
+export interface OnAir {
+  now: Airing | null;
+  next: Airing | null;
+  episode: { id: string; title: string } | null;
+  hasRules: boolean;
+}
 
 /** The show a recording belongs to (see `ListenerFeed.recordingShow`). */
 export interface RecordingShow {
@@ -320,6 +331,18 @@ export class ListenerFeed {
     if (!airing) return null;
     const ep = pickEpisode(this.episodes, airing.slug, airing, atMs);
     return { airing, episode: ep ? { id: ep.id, title: ep.title } : null };
+  }
+
+  /** The airing on at `atMs` (and the next), from the rules read last. */
+  onAir(atMs: number, repeats = false): OnAir {
+    const p = nowAndNext(this.rules, atMs, { liveOnly: !repeats });
+    const ep = p.now ? pickEpisode(this.episodes, p.now.slug, p.now, atMs) : null;
+    return {
+      now: p.now,
+      next: p.next,
+      episode: ep ? { id: ep.id, title: ep.title } : null,
+      hasRules: this.rules.length > 0,
+    };
   }
 
   start(): void {

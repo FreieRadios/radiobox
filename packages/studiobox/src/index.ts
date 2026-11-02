@@ -1,6 +1,7 @@
 import { configPathOf, editedFrom, loadConfig } from './config/load';
 import { Pipeline } from './pipeline';
 import { PlayoutPipeline } from './playout';
+import { RecorderPipeline } from './recorder';
 import { blyxaChecks, formatDoctor, runDoctor, systemEnv } from './doctor';
 import { makeLog } from './util/log';
 
@@ -42,12 +43,18 @@ function main(): void {
     return;
   }
 
-  // `playout` skips capture/DSP entirely — file player -> local hardware only.
+  // `playout` skips capture/DSP entirely — file player -> local hardware only;
+  // `recorder` captures into one file per airing and publishes them.
   const pipeline =
     cfg.mode === 'playout'
       ? (log.info('mode: playout (no capture/DSP)'), new PlayoutPipeline(cfg))
-      : (log.info(`loaded config: ${cfg.channels.map((c) => `${c.label}(${c.role})`).join(', ')}`),
-        new Pipeline(cfg));
+      : cfg.mode === 'recorder'
+        ? (log.info('mode: recorder (capture -> one file per airing -> publish)'),
+          new RecorderPipeline(cfg))
+        : (log.info(
+            `loaded config: ${cfg.channels.map((c) => `${c.label}(${c.role})`).join(', ')}`
+          ),
+          new Pipeline(cfg));
   pipeline.start();
 
   const shutdown = (sig: string) => {

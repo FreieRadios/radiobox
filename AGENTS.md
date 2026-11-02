@@ -90,6 +90,15 @@ radiobox/
 └── docker-compose.yml       the earlier container stack (liquidsoap, icecast2, radiobox autopilot)
 ```
 
+## Roles of a box
+
+A station runs several boxes from this one repository, each a studiobox
+`mode`: `live` (the studio mixer), `playout` (repeats and jingles at the
+desk), `recorder` (the station's recorder and publisher, the classic
+autopilot's job). The plan in `docs/analysis/architecture-2026-10-28.md`
+says where this is going (installer roles, the repeat source from the
+programme, retiring the Liquidsoap stack).
+
 ## Gotchas
 
 - All roles share one root `.env`; switching behaviour usually means flipping

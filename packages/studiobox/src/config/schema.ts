@@ -2,7 +2,9 @@
  *  into these fully-resolved shapes (profiles merged into each channel). */
 
 export type Role = 'mic' | 'music' | 'line' | 'unused';
-export type CaptureBackend = 'alsa' | 'pulse';
+/** `stream`: ffmpeg decodes a URL (the station's stream) instead of a card;
+ *  `device` is then the URL. For the recorder role. */
+export type CaptureBackend = 'alsa' | 'pulse' | 'stream';
 export type OutputFormat = 'ogg-flac' | 'mp3';
 
 export type EqType = 'highpass' | 'lowpass' | 'peaking' | 'lowshelf' | 'highshelf';
@@ -505,8 +507,61 @@ export interface BlyxaConfig {
  *  - `playout`: no capture, no DSP graph, no encoder/recorder — only the file
  *    player feeding the local hardware output, plus the web UI and the
  *    filename-timestamp scheduler. Built for low-memory machines (Pi) that
- *    only need scheduled playout. */
-export type Mode = 'live' | 'playout';
+ *    only need scheduled playout.
+ *  - `recorder`: capture (a line input or a stream), no DSP; one file per
+ *    airing of the programme, an MP3 beside it, published through the
+ *    `publish` queue. The classic radiobox autopilot as a studiobox role. */
+export type Mode = 'live' | 'playout' | 'recorder';
+
+/** `mode: recorder` (see `src/recorder.ts`). */
+export interface RecorderConfig {
+  /** Record repeats too. Default false: a rerun is a copy of a file the
+   *  station already has. */
+  repeats: boolean;
+  /** Seconds a file begins before and ends after its airing, so a show that
+   *  starts early or runs over is whole (two files overlap for that long).
+   *  Default 0. */
+  padSeconds: number;
+  /** Without any programme (no blyxa and no cache): one file per this many
+   *  minutes, named by its start. 0 records nothing then. Default 60. */
+  fallbackMinutes: number;
+  /** An MP3 beside every FLAC (what WeLocal gets, what a listener downloads). */
+  mp3: { enabled: boolean; kbps: number };
+}
+
+export interface PublishNextcloudConfig {
+  enabled: boolean;
+  url: string;
+  username: string;
+  /** From the YAML, or `STUDIOBOX_NEXTCLOUD_PASSWORD` (an app password). */
+  password: string;
+  /** The folder on the server the files go to. */
+  dir: string;
+  /** Which file: the FLAC (default) or the MP3. */
+  format: 'flac' | 'mp3';
+}
+
+export interface PublishWelocalConfig {
+  enabled: boolean;
+  url: string;
+  /** From the YAML, or `STUDIOBOX_WELOCAL_TOKEN`. */
+  token: string;
+  /** The post's status after the upload. */
+  status: 'publish' | 'draft';
+}
+
+/** Where recordings go once they are closed: every target on its own, with
+ *  retries, through `@freieradios/publish`'s queue. Both modes with a
+ *  recorder (`live`, `recorder`). */
+export interface PublishConfig {
+  enabled: boolean;
+  /** The queue file (default `publish-queue.json` beside the state file). */
+  queueFile: string;
+  nextcloud: PublishNextcloudConfig;
+  welocal: PublishWelocalConfig;
+  /** Delete the local files once every target has them. Default false. */
+  deleteAfter: boolean;
+}
 
 /** "Auto-Pegel": the mic trims follow the speakers during the show, so a
  *  session can start without the setup assistant (see `dsp/auto-trim.ts`). */
@@ -538,6 +593,10 @@ export interface StudioboxConfig {
   meters: MetersConfig;
   filePlayer?: FilePlayerConfig;
   blyxa: BlyxaConfig;
+  /** `mode: recorder` only; the loader fills it with defaults. */
+  recorder?: RecorderConfig;
+  /** Off when absent (tests build configs by hand); the loader fills it. */
+  publish?: PublishConfig;
   /** Where live settings (setup-assistant results, trims) are kept between
    *  restarts. Never the YAML: that stays the hand-written baseline. */
   stateFile: string;

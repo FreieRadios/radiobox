@@ -14,6 +14,8 @@ import {
   FilePlayerDir,
   HavarieConfig,
   BlyxaConfig,
+  PublishConfig,
+  RecorderConfig,
   LookaheadConfig,
   MetersConfig,
   Mode,
@@ -552,6 +554,51 @@ function resolveBlyxa(raw: unknown, configDir: string, stateFile: string): Blyxa
   };
 }
 
+/** `mode: recorder`: one file per airing, an MP3 beside it. */
+function resolveRecorder(raw: unknown): RecorderConfig {
+  const r = isObj(raw) ? raw : {};
+  const mp3 = isObj(r.mp3) ? r.mp3 : {};
+  return {
+    repeats: r.repeats === true,
+    padSeconds: Math.max(0, finite(r.padSeconds, 0)),
+    fallbackMinutes: Math.max(0, finite(r.fallbackMinutes, 60)),
+    mp3: {
+      enabled: mp3.enabled !== false,
+      kbps: Math.min(320, Math.max(64, Math.round(finite(mp3.kbps, 192)))),
+    },
+  };
+}
+
+/** Where closed recordings go. Secrets may come from the environment so they
+ *  need not sit in the YAML. */
+function resolvePublish(raw: unknown, configDir: string, stateFile: string): PublishConfig {
+  const r = isObj(raw) ? raw : {};
+  const str = (v: unknown, d = ''): string => (typeof v === 'string' && v.trim() ? v.trim() : d);
+  const nc = isObj(r.nextcloud) ? r.nextcloud : {};
+  const wl = isObj(r.welocal) ? r.welocal : {};
+  return {
+    enabled: !!r.enabled,
+    queueFile: str(r.queueFile)
+      ? path.resolve(configDir, str(r.queueFile))
+      : path.join(path.dirname(stateFile), 'publish-queue.json'),
+    nextcloud: {
+      enabled: !!nc.enabled,
+      url: str(nc.url),
+      username: str(nc.username),
+      password: process.env.STUDIOBOX_NEXTCLOUD_PASSWORD || str(nc.password),
+      dir: str(nc.dir, 'Aufnahmen'),
+      format: nc.format === 'mp3' ? 'mp3' : 'flac',
+    },
+    welocal: {
+      enabled: !!wl.enabled,
+      url: str(wl.url),
+      token: process.env.STUDIOBOX_WELOCAL_TOKEN || str(wl.token),
+      status: wl.status === 'draft' ? 'draft' : 'publish',
+    },
+    deleteAfter: r.deleteAfter === true,
+  };
+}
+
 function resolveAutomix(raw: unknown): AutomixConfig {
   const r = isObj(raw) ? raw : {};
   return {
@@ -646,7 +693,8 @@ export function loadConfig(opts: LoadOptions = {}): StudioboxConfig {
   const rawChannels = Array.isArray(root.channels) ? (root.channels as Dict[]) : [];
   const channels = rawChannels.map((c) => resolveChannel(c, profiles));
 
-  const mode: Mode = root.mode === 'playout' ? 'playout' : 'live';
+  const mode: Mode =
+    root.mode === 'playout' ? 'playout' : root.mode === 'recorder' ? 'recorder' : 'live';
   const filePlayer = resolveFilePlayer(root.filePlayer);
   const output = resolveOutput(root.output);
   const stateFile =
@@ -665,6 +713,8 @@ export function loadConfig(opts: LoadOptions = {}): StudioboxConfig {
     airDelay: resolveAirDelay(root.airDelay),
     meters: resolveMeters(root.meters, path.dirname(configPath)),
     blyxa: resolveBlyxa(root.blyxa, path.dirname(configPath), stateFile),
+    recorder: resolveRecorder(root.recorder),
+    publish: resolvePublish(root.publish, path.dirname(configPath), stateFile),
     stateFile,
   } as unknown as StudioboxConfig;
   // Playout-only machines don't capture; the capture block then only supplies
@@ -688,6 +738,33 @@ function validate(cfg: StudioboxConfig, file: string): void {
     if (!bx.app) fail("blyxa.app is required (the programme app's name, e.g. radioz-programm)");
     if (!bx.username) fail('blyxa.username is required');
     if (!bx.password) fail('blyxa.password (or STUDIOBOX_BLYXA_PASSWORD) is required');
+  }
+  const pub = cfg.publish;
+  if (pub?.enabled) {
+    if (pub.nextcloud.enabled) {
+      if (!/^https?:\/\/[^/]/.test(pub.nextcloud.url))
+        fail('publish.nextcloud.url must be an http(s) URL');
+      if (!pub.nextcloud.username) fail('publish.nextcloud.username is required');
+      if (!pub.nextcloud.password)
+        fail('publish.nextcloud.password (or STUDIOBOX_NEXTCLOUD_PASSWORD) is required');
+    }
+    if (pub.welocal.enabled) {
+      if (!/^https?:\/\/[^/]/.test(pub.welocal.url))
+        fail('publish.welocal.url must be an http(s) URL');
+      if (!pub.welocal.token)
+        fail('publish.welocal.token (or STUDIOBOX_WELOCAL_TOKEN) is required');
+    }
+    if (!pub.nextcloud.enabled && !pub.welocal.enabled)
+      fail('publish is enabled but neither publish.nextcloud nor publish.welocal is');
+  }
+  if (cfg.mode === 'recorder') {
+    // A line input or a stream into per-airing files; no DSP, no outputs.
+    if (!cfg.capture?.device)
+      fail(
+        'mode "recorder" requires capture.device (a card, or the stream URL with backend: stream)'
+      );
+    if (!cfg.output?.backup?.enabled) fail('mode "recorder" requires output.backup.enabled');
+    return;
   }
   if (cfg.mode === 'playout') {
     // No capture in playout mode: only the file player -> monitor path runs.

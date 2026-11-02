@@ -53,6 +53,12 @@
  @media (prefers-contrast:more){
   .panel{border:1px solid var(--text)}
  }
+ .pub .job{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:10px 0;border-top:1px solid var(--line,#444)}
+ .pub .job .jt{display:flex;gap:10px;align-items:baseline}
+ .pub .job .js{grid-column:1/-1;font-size:.95em}
+ .pub .job .ja{display:flex;gap:8px}
+ .pub .tg.failed{color:var(--warn,#e6a700)} .pub .tg.done{color:var(--ok,#4caf50)}
+ .pub .job.lost .js b{color:var(--bad,#e53935)}
 </style>
 </head>
 <body class="wait">
@@ -84,6 +90,13 @@
   <div class="sl"><input id="retLvl" type="range" min="-40" max="6" step="1" value="0"><output id="retLvlVal" for="retLvl"></output></div>
   <p class="hint">Wie laut die Musik im Studio-Kopfhörer neben den eigenen Mikrofonen ist (der Musik-Rückweg ins Pult).
   Die Sendung bleibt davon unberührt. Zu laut? So weit herunter, bis man sich selbst wieder gut hört.</p>
+ </section>
+
+ <section class="panel" id="pubBox" hidden>
+  <h2>Veröffentlichung</h2>
+  <p class="hint">Jede geschlossene Aufnahme geht an <span id="pubTargets"></span>. Ein Ziel, das nicht erreichbar ist, wird
+  später noch einmal versucht (1, 5, 15 Minuten, dann stündlich); die Datei bleibt, bis jedes Ziel sie hat.</p>
+  <div class="pub" id="pubRows"></div>
  </section>
 
  <section class="panel stale" id="micBox" hidden>
@@ -173,10 +186,38 @@
    if(r.sel.value!==col)r.sel.value=col;});
  }
 
+ // ---- Veröffentlichung: the publish queue, pushed as {type:'publish'} on
+ // every change. The server's list is authoritative; the rows are rebuilt
+ // from it (nothing here is edited by hand).
+ var tNames={nextcloud:'Nextcloud',welocal:'WeLocal'};
+ var hm=function(ms){var d=new Date(ms);return ('0'+d.getDate()).slice(-2)+'.'+('0'+(d.getMonth()+1)).slice(-2)+'. '+
+  ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);};
+ function setPublish(jobs){
+  var box=$('pubRows');box.innerHTML='';
+  if(!jobs.length){box.innerHTML='<p class="hint">Nichts offen.</p>';return;}
+  jobs.slice().reverse().forEach(function(j){
+   var row=document.createElement('div');row.className='job '+j.status;
+   var tg=Object.keys(j.targets).map(function(n){var t=j.targets[n];
+    var w=t.status==='done'?'✓':t.status==='failed'?'✗ '+esc(t.lastError||'Fehler')+(t.attempts>1?' ('+t.attempts+'. Versuch)':''):'wartet';
+    return '<span class="tg '+t.status+'">'+esc(tNames[n]||n)+': '+w+'</span>';}).join(' ');
+   var state=j.status==='lost'?'<b>Datei fehlt</b> – '+esc(j.file):j.status==='done'?'erledigt':'';
+   row.innerHTML='<div class="jt"><b>'+esc(j.title)+'</b><small>'+hm(j.createdAt)+'</small></div><div class="js">'+state+' '+tg+'</div>'+
+    '<div class="ja">'+(j.status!=='done'?'<button data-act="retry">Jetzt erneut</button>':'')+'<button data-act="remove">Entfernen</button></div>';
+   row.querySelectorAll('button').forEach(function(b){b.onclick=function(){
+    send({type:b.dataset.act==='retry'?'publishRetry':'publishRemove',value:{id:j.id}});};});
+   box.appendChild(row);});
+ }
+ function setPubBox(s){
+  var p=s.publish||null;
+  $('pubBox').hidden=!p;
+  if(p)put($('pubTargets'),p.targets.map(function(n){return tNames[n]||n;}).join(' und ')||'kein Ziel');
+ }
+
  function onSnapshot(s){
   if(role!=='tech')return;
   setSliders(s);
   setMics(s);
+  setPubBox(s);
  }
 
  // Same socket as every view: the token in the link decides the role, the
@@ -186,6 +227,7 @@
   ws.onopen=function(){document.body.className='ok';};
   ws.onmessage=function(e){var s=JSON.parse(e.data);
    if(s.type==='hello'){role=s.role;$('denied').hidden=role==='tech';return;}
+   if(s.type==='publish'){setPublish(s.jobs||[]);return;}
    if(!s.type)onSnapshot(s);};
   ws.onclose=function(){document.body.className='lost';
    put($('conn'),'Verbindung weg – verbinde neu …');setTimeout(connect,1000);};

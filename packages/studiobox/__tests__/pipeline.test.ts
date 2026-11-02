@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { Pipeline } from '../src/pipeline';
 import { ListenerFeed } from '../src/listeners/feed';
+import { MemoryStore, PublishJob, PublishQueue } from '@freieradios/publish';
 import { StudioboxConfig } from '../src/config/schema';
 import { SR, bypass, config, mic, rmsDb, scale, silence, tone } from '../test-support/config';
 import { mix, noise, voice } from '../test-support/voice';
@@ -30,6 +31,7 @@ interface Internals {
   talkRecorder: { active: boolean; once(e: 'exit', f: () => void): void } | null;
   onScheduledStart(e: { folder: number; name: string; playAtMs: number }): void;
   blyxa: Pick<ListenerFeed, 'recordingShow'> | null;
+  publish: PublishQueue | null;
 }
 
 let now = 0;
@@ -320,13 +322,21 @@ describe('Pipeline: a recording knows its show (blyxa)', () => {
     endMs: new Date(2026, 9, 5, 20, 0, 0).getTime(),
   };
 
-  const record = async (show: unknown) => {
+  const record = async (show: unknown, published?: PublishJob[]) => {
     const t = make({
       output: {
         ...config([]).output,
         multitrack: { enabled: true, source: 'dry', programme: false },
       },
     });
+    if (published) {
+      // The publish queue, as the config would build it, with a target that
+      // only remembers what it was given.
+      t.p.publish = new PublishQueue({
+        store: new MemoryStore(),
+        targets: [{ name: 'nextcloud', publish: async (job) => void published.push(job) }],
+      });
+    }
     const asked: number[] = [];
     t.p.blyxa = {
       recordingShow: (ms: number) => {
@@ -343,6 +353,33 @@ describe('Pipeline: a recording knows its show (blyxa)', () => {
     const files = fs.readdirSync(t.dir).sort();
     return { ...t, files, asked };
   };
+
+  it('puts the closed stereo file into the publish queue, with its show', async () => {
+    const published: PublishJob[] = [];
+    const t = await record(
+      { airing: { ...airing, isRepeat: false }, episode: { id: 'ep-42', title: 'Stadtbäume' } },
+      published
+    );
+    const stereo = t.files.find((f) => /^studiobox-\d{8}-\d{6}-wochenmarkt\.flac$/.test(f))!;
+    // ffmpeg's exit is what enqueues; give the listener a turn.
+    await new Promise((r) => setImmediate(r));
+    const jobs = t.p.publish!.list();
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({
+      title: 'Stadtbäume',
+      status: 'open',
+      meta: {
+        slug: 'wochenmarkt',
+        name: 'Wochenmarkt',
+        episodeId: 'ep-42',
+        files: { flac: path.join(t.dir, stereo) },
+      },
+    });
+    expect(t.pipeline.snapshot().publish).toMatchObject({ open: 1, targets: ['nextcloud'] });
+    await t.p.publish!.tick();
+    expect(published.map((j) => j.title)).toEqual(['Stadtbäume']);
+    expect(t.p.publish!.list()[0].status).toBe('done');
+  });
 
   it('names the files by the show and tags them with it and its episode', async () => {
     const { dir, files, asked } = await record({

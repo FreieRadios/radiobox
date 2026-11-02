@@ -26,6 +26,8 @@ import { SetupSession, SetupStatus } from './setup/session';
 import { applySettings, settingsOf } from './setup/measure';
 import { SessionState, cleanName, loadState, saveState } from './setup/state';
 import { resolveChannelColor } from './config/load';
+import { PublishQueue } from '@freieradios/publish';
+import { buildPublish, enqueueRecording, summarize } from './publish';
 import { makeLog } from './util/log';
 
 const log = makeLog('pipeline');
@@ -152,6 +154,12 @@ export class Pipeline {
   // recorders keep running for the look-ahead, so what was said up to the
   // button press is in the file.
   private recordStopAt: number | null = null;
+  /** Closed recordings go to WeLocal / Nextcloud through the publish queue. */
+  private publish: PublishQueue | null = null;
+  /** What the running recording is of, for the publish job. */
+  private recShow: RecordingShow | null = null;
+  private recStartMs = 0;
+  private recTags: Record<string, string> = {};
   // Whether harbor streaming should be running (used to auto-restart after a
   // harbor connection drop, but not after a deliberate stop).
   private harborArmed = false;
@@ -351,6 +359,13 @@ export class Pipeline {
       this.meters?.onListListeners(() => feed.status());
       this.meters?.onListProgramme(() => feed.programmeStatus());
     }
+    this.publish = buildPublish(cfg.publish, makeLog('publish'), {
+      onChange: (jobs) => this.meters?.broadcastPublish(jobs),
+    });
+    if (this.publish) {
+      const queue = this.publish;
+      this.meters?.onListPublish(() => queue.list());
+    }
     // Filename-timestamp auto-play. The timestamps are on-air times: an entry
     // is cued a few seconds ahead and the player starts it on the sample that
     // airs at the timestamp (so a jingle stamped 13:00:00 airs at 13:00:00,
@@ -508,6 +523,11 @@ export class Pipeline {
         this.graph.setChannelMuted(label, muted);
         log.info(`channel ${label} ${muted ? 'muted' : 'unmuted'}`);
       }
+    } else if (type === 'publishRetry' && this.publish) {
+      const id = String((value as { id?: unknown })?.id ?? '');
+      if (this.publish.retry(id)) void this.publish.tick();
+    } else if (type === 'publishRemove' && this.publish) {
+      this.publish.remove(String((value as { id?: unknown })?.id ?? ''));
     } else if (type === 'recording' && this.recorder) {
       if (value) this.startRecording();
       else this.stopRecording();
@@ -739,6 +759,9 @@ export class Pipeline {
       );
     }
     this.recorder.start({ startMs, tags, slug });
+    this.recShow = show;
+    this.recStartMs = startMs;
+    this.recTags = tags;
     const layout = this.graph.tapLayout;
     if (this.multitrack && layout) {
       const source = this.cfg.output.multitrack.source;
@@ -829,6 +852,27 @@ export class Pipeline {
 
   private finishRecording(): void {
     this.recordStopAt = null;
+    // Once ffmpeg has finalised the stereo file it goes into the publish queue.
+    const rec = this.recorder;
+    const file = rec?.currentFile ?? null;
+    if (rec && file && this.publish) {
+      const queue = this.publish;
+      const show = this.recShow;
+      const startMs = this.recStartMs;
+      const title = this.recTags.TITLE ?? path.basename(file);
+      rec.once('exit', () => {
+        enqueueRecording(queue, {
+          slug: show?.airing.slug ?? null,
+          name: show?.airing.name ?? null,
+          title,
+          startMs,
+          endMs: show?.airing.endMs ?? null,
+          episodeId: show?.episode?.id ?? null,
+          episodeTitle: show?.episode?.title ?? null,
+          files: { flac: file },
+        });
+      });
+    }
     this.recorder?.stop();
     this.multitrack?.stop();
     this.finishTalk();
@@ -1161,6 +1205,7 @@ export class Pipeline {
       outputTarget: this.outputTarget(),
       stream: this.filePlayer?.streamStatus ?? null,
       listen: this.listen ? { sources: this.listen.sources } : null,
+      publish: this.publish ? summarize(this.publish.list(), this.publish.targetNames()) : null,
       monitorFault: !!this.monitor && this.monitorArmed && this.monitor.failing(now),
       multitrack: this.multitrack ? this.multitrack.active : null,
       setup: this.setup.status(),
@@ -1281,6 +1326,7 @@ export class Pipeline {
     this.autoStartStream?.();
     this.startHealthProbe();
     this.blyxa?.start();
+    this.publish?.start();
     if (this.graph.autoTrimEnabled) {
       this.trimTimer = setInterval(() => this.persistAutoTrims(), TRIM_SAVE_MS);
       this.trimTimer.unref?.();
@@ -1325,6 +1371,7 @@ export class Pipeline {
     this.loopDelay?.disable();
     this.scheduler?.stop();
     this.blyxa?.stop();
+    this.publish?.stop();
     this.listen?.stopAll();
     this.serve?.stopAll();
     this.meters?.stop();
