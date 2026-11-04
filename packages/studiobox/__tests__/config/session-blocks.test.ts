@@ -54,6 +54,11 @@ describe('config: buffered-design blocks and their defaults', () => {
     );
   });
 
+  it('calls blyxa what the station calls it', () => {
+    expect(load(['blyxa: { enabled: false }']).cfg().blyxa.name).toBe('blyxa');
+    expect(load(['blyxa: { enabled: false, name: Beispiel }']).cfg().blyxa.name).toBe('Beispiel');
+  });
+
   it('points an old "listeners:" block at "blyxa:" instead of ignoring it', () => {
     expect(() => load(['listeners: { enabled: false }']).cfg()).toThrow(
       /"listeners:" is now called "blyxa:"/

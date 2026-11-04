@@ -502,6 +502,8 @@ export interface FilePlayerConfig {
  *  there. */
 export interface BlyxaConfig {
   enabled: boolean;
+  /** What the station calls its blyxa, in the views (default `blyxa`). */
+  name?: string;
   /** blyxa's API, e.g. `https://blyxa.example.org` (Socket.IO on the same host). */
   url: string;
   /** The programme app the exports belong to (`/exports/<app>/…`), e.g.

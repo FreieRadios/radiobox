@@ -414,7 +414,9 @@ operator-facing behaviour changes — it is the only user documentation the
 operators see.
 
 **blyxa** (was "eve") — the station's database; `blyxa` in the YAML (off by
-default; `url`, `app` = the programme app, required, e.g. `radioz-programm`,
+default; `name` = what the station calls it, default `blyxa`, what the desk's
+words and the health page say (in `ListenerStatus.name`; config keys, logs and
+`doctor` stay "blyxa"); `url`, `app` = the programme app, required, e.g. `radioz-programm`,
 `username`, `password` or `STUDIOBOX_BLYXA_PASSWORD`, `pollSeconds`, `show`).
 studiobox signs in as a read-only device account (`BlyxaSession` from
 `@freieradios/programme`: 15-min token, single-use refresh token, sign in

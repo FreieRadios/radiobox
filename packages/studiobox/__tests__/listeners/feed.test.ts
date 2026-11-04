@@ -175,6 +175,13 @@ afterEach(() => jest.useRealTimers());
 
 const settle = () => jest.advanceTimersByTimeAsync(0);
 
+describe('the name of blyxa', () => {
+  it('is the configured one in the status, blyxa without one', () => {
+    expect(setup().feed.status().name).toBe('blyxa');
+    expect(setup({ name: 'Beispiel' }).feed.status().name).toBe('Beispiel');
+  });
+});
+
 describe('selectFeedback', () => {
   it("keeps only the show's rows; no heart row is zero", () => {
     const out = selectFeedback(

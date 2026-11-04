@@ -546,6 +546,7 @@ function resolveBlyxa(raw: unknown, configDir: string, stateFile: string): Blyxa
   return {
     cacheFile,
     enabled: !!r.enabled,
+    name: str(r.name, 'blyxa'),
     url: str(r.url),
     app: str(r.app),
     username: str(r.username),

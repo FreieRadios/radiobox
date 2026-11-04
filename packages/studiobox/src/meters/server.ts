@@ -1527,21 +1527,21 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
     </ul>
     <h4>Sendung</h4>
     <p>Oben rechts steht, welche Sendung laut Sendeplan gerade läuft. Ist die
-    Ausgabe in blyxa vorbereitet, steht darunter ihr Ablauf:</p>
+    Ausgabe in <span class="bxname">blyxa</span> vorbereitet, steht darunter ihr Ablauf:</p>
     <ul>
      <li><b>Anmoderation</b> und <b>Abmoderation</b> zum Ablesen – zum
      Aufklappen antippen.</li>
      <li><b>Themen</b> in der geplanten Reihenfolge, jeweils mit einer Zeile zum
      Überleiten; die Notizen klappen auf.</li>
      <li><b>Pflichtfragen</b> – die Fragen, die auf jeden Fall gestellt werden.
-     Ein <span class="k">✓</span> heißt: in blyxa als gestellt markiert.</li>
-     <li>Geändert wird der Ablauf in blyxa, nicht hier; Änderungen erscheinen
+     Ein <span class="k">✓</span> heißt: in <span class="bxname">blyxa</span> als gestellt markiert.</li>
+     <li>Geändert wird der Ablauf in <span class="bxname">blyxa</span>, nicht hier; Änderungen erscheinen
      nach einigen Sekunden von selbst.</li>
     </ul>
     <h4>Hörer:innen</h4>
     <p>Hörer:innen können der laufenden Sendung auf der Website einen Kommentar
     oder ein Herz schicken. Hier erscheinen nur <b>freigegebene</b> Kommentare
-    — freigegeben wird in blyxa, von jemandem, der nicht am Mikrofon sitzt.
+    — freigegeben wird in <span class="bxname">blyxa</span>, von jemandem, der nicht am Mikrofon sitzt.
     Die Herzen sind nur eine Zahl.</p>
     <ul>
      <li>Der Kasten ist zugeklappt, bis du ihn öffnest; <span class="k">neu</span>
@@ -2639,8 +2639,11 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
  setInterval(renderProg,1000);
  let lisStatus=null,lisOpen=sget('sb.lisOpen')==='1';
  let lisSeen=new Set((()=>{try{return JSON.parse(sget('sb.lisSeen')||'[]');}catch(e){return [];}})());
+ const bxName=()=>(lisStatus&&lisStatus.name)||'blyxa';
  function setListeners(st){lisStatus=st;
-  document.body.classList.toggle('listeners',!!st);renderListeners();renderGuide();}
+  document.body.classList.toggle('listeners',!!st);
+  document.querySelectorAll('.bxname').forEach(e=>put(e,bxName()));
+  renderListeners();renderGuide();}
  function renderListeners(){const st=lisStatus;
   show(lis.box,!!st);if(!st)return;
   const cs=st.comments||[],sh=st.show;
@@ -2649,9 +2652,9 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   lis.hearts.setAttribute('aria-label',(st.hearts||0)+' Herzen');
   // An empty list must never look like quiet listeners when blyxa is away.
   const old=st.updatedMs?' – Stand '+hmFmt.format(st.updatedMs):'';
-  const words=st.state==='denied'?'Anmeldung bei blyxa abgelehnt – bitte die Technik fragen'
-   :st.state==='offline'?'blyxa nicht erreichbar'+old
-   :st.state==='connecting'?'Verbinde mit blyxa …'
+  const words=st.state==='denied'?'Anmeldung bei '+bxName()+' abgelehnt – bitte die Technik fragen'
+   :st.state==='offline'?bxName()+' nicht erreichbar'+old
+   :st.state==='connecting'?'Verbinde mit '+bxName()+' …'
    :!sh?'Laut Sendeplan läuft gerade keine Sendung':'';
   put(lis.state,words);show(lis.state,!!words);
   lis.state.classList.toggle('warn',st.state==='denied'||st.state==='offline');
@@ -2681,9 +2684,9 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   show(gd.box,!!sh);if(!sh)return;
   put(gd.show,sh.name+(sh.startMs&&sh.endMs?' · '+hmFmt.format(sh.startMs)+'–'+hmFmt.format(sh.endMs):''));
   const ep=st.episode||null,g=st.guide;
-  const words=g==='pending'?'Lade den Ablauf aus blyxa …'
-   :g==='none'?'Für diese Sendung ist in blyxa kein Ablauf vorbereitet'
-   :g==='unavailable'?(ep?'Stand von vorhin – blyxa liefert den Ablauf gerade nicht':'Der Ablauf aus blyxa ist nicht abrufbar'):'';
+  const words=g==='pending'?'Lade den Ablauf aus '+bxName()+' …'
+   :g==='none'?'Für diese Sendung ist in '+bxName()+' kein Ablauf vorbereitet'
+   :g==='unavailable'?(ep?'Stand von vorhin – '+bxName()+' liefert den Ablauf gerade nicht':'Der Ablauf aus '+bxName()+' ist nicht abrufbar'):'';
   put(gd.state,words);show(gd.state,!!words);
   gd.state.classList.toggle('warn',g==='unavailable');
   gd.title.setAttribute('aria-expanded',gdOpen?'true':'false');

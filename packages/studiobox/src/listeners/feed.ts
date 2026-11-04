@@ -79,6 +79,8 @@ export type GuideState = 'pending' | 'ok' | 'none' | 'unavailable';
 
 /** What the operators' page gets (pushed on change, and on connect). */
 export interface ListenerStatus {
+  /** What the station calls its blyxa; the page says that. */
+  name: string;
   /** The show on air, or null when the plan has nothing now. */
   show: ListenerShow | null;
   /** The show was pinned in the config rather than read from the plan. */
@@ -206,6 +208,7 @@ export class ListenerFeed {
   private lastProgramme = '';
   private boundaryTimer: NodeJS.Timeout | null = null;
   private state: ListenerStatus = {
+    name: 'blyxa',
     show: null,
     pinned: false,
     hearts: 0,
@@ -246,6 +249,7 @@ export class ListenerFeed {
     });
     this.base = `/exports/${encodeURIComponent(opts.cfg.app)}`;
     this.state.pinned = !!opts.cfg.show;
+    this.state.name = opts.cfg.name || 'blyxa';
     this.loadCache();
   }
 

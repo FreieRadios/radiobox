@@ -207,6 +207,8 @@ function boot(
     getElementById: byId,
     createElement: (t: string) => new El(t),
     querySelector: (sel: string) => byId(`sel:${sel}`),
+    // The help text's name of blyxa: one stand-in for all of its spots.
+    querySelectorAll: (sel: string) => (sel === '.bxname' ? [byId('bxname')] : []),
     addEventListener: () => {},
     body: new El('body'),
   };
@@ -2104,6 +2106,16 @@ describe('meters page — Hörer:innen (listener feedback)', () => {
     expect(p.byId('lisState').has('warn')).toBe(true);
     p.push({ type: 'listeners', status: status({ state: 'ok' }) });
     expect(p.byId('lisState').style.display).toBe('none');
+  });
+
+  it('says the name the station gave its blyxa', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    p.push({ type: 'listeners', status: status({ name: 'Beispiel', state: 'offline' }) });
+    expect(p.byId('lisState').textContent).toBe('Beispiel nicht erreichbar – Stand 18:13');
+    expect(p.byId('bxname').textContent).toBe('Beispiel');
+    p.push({ type: 'listeners', status: status({ name: 'Beispiel', state: 'denied' }) });
+    expect(p.byId('lisState').textContent).toContain('Anmeldung bei Beispiel abgelehnt');
   });
 
   it('says when the plan has no show on air', async () => {

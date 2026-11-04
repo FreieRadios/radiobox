@@ -87,6 +87,7 @@ describe('MeterServer role enforcement', () => {
 
   it('listener feedback reaches the operators only, on connect and on change', async () => {
     const status: ListenerStatus = {
+      name: 'blyxa',
       show: null,
       pinned: false,
       hearts: 3,

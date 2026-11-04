@@ -260,6 +260,7 @@ meters:
 # `studiobox doctor` checks the sign-in and the schedule rules.
 blyxa:
   enabled: false
+  # name: blyxa # what the station calls its blyxa; the views and the health page say that
   url: http://localhost:3000 # blyxa's API; Socket.IO runs on the same host
   app: radioz-programm # the programme app's name (required when enabled)
   username: studiobox # a device account (two-factor sign-in off)
