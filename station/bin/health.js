@@ -106,12 +106,25 @@ function studioboxConfig() {
   }
 }
 
+/** The `blyxa:` block of the file to edit, not of the rendered config: it is
+ *  what the box is set up for, even before the next start renders it. Its
+ *  `name` is what the station calls its blyxa; the page says that. */
+function blyxaBlock() {
+  try {
+    const c = yaml.load(fs.readFileSync(configToEdit(), 'utf8')) || {};
+    return c.blyxa || {};
+  } catch {
+    return {};
+  }
+}
+
 /** Connect as a page would, with the technician's token (the recording state
  *  is not in the spectator's cut). Reconnects every 3 s while studiobox is
  *  away; the config is read again each time, it is rendered at every start. */
 function watchStudiobox() {
   const cfg = studioboxConfig();
   box.config = cfg;
+  box.blyxa = blyxaBlock();
   const m = cfg.meters || {};
   const tok = m.roles && m.roles.enabled && m.roles.tokens ? m.roles.tokens.tech : '';
   const url = `ws://127.0.0.1:${m.port || 4445}/${tok ? `?k=${encodeURIComponent(tok)}` : ''}`;
@@ -568,18 +581,21 @@ async function collect() {
 
   // blyxa and the listeners: who listens (Icecast), what blyxa says about the show.
   const cfg = box.config || {};
+  const planned = box.blyxa || {};
+  const blyxaName = planned.name || 'blyxa';
   const ev = [];
   for (const m of ice || [])
     ev.push(item('Hörer im Stream', String(m.listeners), 'info', `${m.mount} · Spitze ${m.peak}`));
   if (!ice) ev.push(item('Icecast-Statistik', 'keine Antwort', 'info'));
   const L = box.listeners;
-  const blyxaHost = (() => {
+  const hostOf = (url) => {
     try {
-      return new URL(cfg.blyxa.url).host;
+      return new URL(url).host;
     } catch {
       return '';
     }
-  })();
+  };
+  const blyxaHost = hostOf(cfg.blyxa && cfg.blyxa.url);
   const P = box.programme;
   const airing = (a) =>
     `${a.name}${a.repeat ? ' (Wdh.)' : ''} · ${hhmm(a.startMs)}–${hhmm(a.endMs)}`;
@@ -588,9 +604,17 @@ async function collect() {
     ev.push(item('Danach', P.next ? airing(P.next) : '–', 'info'));
   }
   if (!cfg.blyxa || !cfg.blyxa.enabled) {
-    ev.push(item('blyxa', 'nicht eingerichtet', 'info', '`blyxa` in studiobox.yaml'));
+    const plannedHost = hostOf(planned.url);
+    ev.push(
+      item(
+        blyxaName,
+        'nicht eingerichtet',
+        'info',
+        plannedHost ? `${plannedHost} · noch nicht angebunden` : '`blyxa` in studiobox.yaml'
+      )
+    );
   } else if (!L) {
-    ev.push(item('blyxa', box.connected ? 'wartet' : '–', 'info', blyxaHost));
+    ev.push(item(blyxaName, box.connected ? 'wartet' : '–', 'info', blyxaHost));
   } else {
     const word = {
       ok: ['verbunden', 'ok'],
@@ -600,7 +624,7 @@ async function collect() {
     }[L.state] || [L.state, 'info'];
     ev.push(
       item(
-        'blyxa',
+        blyxaName,
         word[0],
         word[1],
         [blyxaHost, L.updatedMs ? `zuletzt ${ago(Date.now() - L.updatedMs)}` : '']
@@ -638,7 +662,7 @@ async function collect() {
       )
     );
   }
-  groups.push({ title: 'blyxa & Hörer', items: ev });
+  groups.push({ title: `${blyxaName} & Hörer`, items: ev });
 
   // Signal: the programme's meters and the capture card as ALSA runs it.
   const sg = [];
