@@ -704,7 +704,8 @@ Items:
 3. **Drift correction**: slow resampling (±0.01 %) to hold the FIFO at exactly
    D over any length of show.
 4. **Wiring tests** for `pipeline.ts`, `playout.ts` and `graph.ts`.
-5. **True-peak limiter** and **music loudness normalisation** (existing TODOs).
+5. **True-peak limiter** (done 2026-11-17) and **music loudness normalisation**
+   (existing TODOs).
 6. **HTTPS on the LAN** (Screen Wake Lock needs it; tokens then not readable on
    the shared Wi-Fi). An Origin check on the WebSocket. Automatic reconnect on
    all views.

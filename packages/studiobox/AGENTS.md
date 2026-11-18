@@ -263,10 +263,13 @@ orchestration in `src/pipeline.ts` (live) and `src/playout.ts` (playout-only).
 
 - **Guard against NaN/denormals.** A prior EQ NaN bug came from unguarded
   coefficient math; verify filters stay finite across the audio range.
-- The **limiter** is a sample-peak brick-wall (sliding window-max detector +
-  linear attack that settles within the look-ahead window). **True-peak
-  (oversampled) limiting is still planned** — sample peaks are bounded, but
-  inter-sample peaks are not yet.
+- The **limiter** is a true-peak brick-wall (since 2026-11-17): each channel
+  goes through the 4x interpolator of ITU-R BS.1770-4 Annex 2 (`TruePeak`,
+  48 taps as 4 × 12) into a sliding window-max detector, with a linear attack
+  that settles within the look-ahead minus twice the interpolator's 6-sample
+  lag. The latency stays the look-ahead. `truePeak = false` gives the old
+  sample-peak limiter. What the 4x estimate can under-read (up to ~0.2 dB at
+  12 kHz) is the standard's own margin.
 - Capture **all** channels declared in the config; silently dropping channels is
   a class of regression that has bitten this code before.
 - Keep changes covered by the Jest DSP tests (one suite per block under
@@ -1052,12 +1055,14 @@ The milestone plan toward a stable version (session-ready M1, stable M2) is in
       setting it. First verify on the hardware that `amidi -l` lists the
       port and what a gain change sounds like. _Done when:_ a session needs
       no hand on the Flow 8's gain.
-- [ ] **True-peak (oversampled) limiting.** The limiter is currently sample-peak
-      only — see the note at `src/dsp/limiter.ts:55`. Add oversampled inter-sample
-      peak detection so true peaks stay under the ceiling. _Done when:_ a unit
-      test feeding signals with known inter-sample overshoot confirms the
-      true-peak output never exceeds the ceiling; existing limiter tests stay
-      green.
+- [x] **True-peak (oversampled) limiting.** Done 2026-11-17
+      (`src/dsp/limiter.ts`, `TruePeak`): BS.1770-4 4x detection, same
+      latency; tests with an fs/4 sine at 45° (sample peaks 3 dB under the
+      true peak), clicks, edges and bright noise. ~0.4 % of a core more per
+      limiter (two in the graph). Replays of two shows at -1 dBTP: -0.1 /
+      0.0 → -1.0 dBTP by the standard's 4x meter; a 32x reconstruction (and
+      ffmpeg's ebur128) reads -0.9 / -0.8, the 4x estimate's known
+      under-read, which the -1 dBTP target is there to absorb.
 - [ ] **Pre-scanned file loudness.** The music leveler measures an item as
       it plays (plus the look-ahead), so a song with a quiet intro gets more
       gain until its loud part comes into view. Scanning a file's integrated

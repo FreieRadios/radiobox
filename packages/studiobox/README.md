@@ -65,9 +65,9 @@ Open `http://localhost:4445` for live meters.
 ## Status — Phase 1 scaffold
 
 Implemented: capture, full per-mic DSP chain, gain-sharing automix, ducking,
-master leveler + look-ahead limiter, BS.1770 loudness metering, Ogg/FLAC harbor
-streaming + rolling FLAC backup, web meters.
+master leveler + look-ahead true-peak limiter (BS.1770-4, 4x), BS.1770 loudness
+metering, Ogg/FLAC harbor streaming + rolling FLAC backup, web meters.
 
-Planned: true-peak (oversampled) limiting, music loudness normalization,
+Planned: music loudness normalization,
 per-mic spectral noise suppression, unit tests for each DSP block, and (Phase 2)
 extracting the shared ffmpeg/harbor helpers into `packages/core`.
