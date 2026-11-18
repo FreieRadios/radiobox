@@ -927,7 +927,10 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
     below — they belong together and share the space next to the metering.
     Stacked under the metering it keeps a usable height of its own and the
     page scrolls; alone (playout-only) it simply fills the screen. */
- .col2{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:16px;min-width:0}
+ .col2{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:16px;min-width:0;overflow-y:auto}
+ /* When the guide shares the column (mics open, or no metering), the column
+    scrolls rather than squeezing the queue to its title: the queue keeps its
+    own height (up to a third of the screen) and the file list its minimum. */
  body.live .col2{flex:0 0 auto;height:min(640px,85vh);height:min(640px,85dvh)}
  /* Channel meters: one grid row per channel, a bar per processing stage. */
  .chscroll{overflow-x:auto}
@@ -1073,7 +1076,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  .files li .addbtn:hover,.files li .bedbtn:hover{border-color:var(--border)}
  /* Pending play list. Same panel for both modes: on air it mirrors the box's
     server-side queue, in Vorhören it is the browser's own audition list. */
- .queue{flex:0 1 auto;min-height:0;max-height:34vh;gap:8px}
+ .queue{flex:0 0 auto;min-height:0;max-height:34vh;gap:8px}
  body.cueing .queue{box-shadow:inset 0 0 0 2px var(--cue)}
  .qhead{flex:0 0 auto;display:flex;align-items:center;gap:8px}
  .qhead h2{flex:1 1 auto;min-width:0;display:flex}
