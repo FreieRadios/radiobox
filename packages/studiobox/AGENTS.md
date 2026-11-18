@@ -562,6 +562,17 @@ A view only: no login (the box knows roles, not people), no effect on what
 plays, is recorded or which feedback is shown. Tests: the Meine Sendung
 block in `page-queue.test.ts`, `guideOfShow` in `feed.test.ts`.
 
+**Mics fold away** (2026-11-18) — the Kanäle/Mikrofone heading (`#chTitle`)
+folds the channel grid (`#chBody`) to a line of chips beside it (`#chSum`:
+name and state word per channel, outlined `.talk` while `outDb > -40`).
+Folded by default for the host, open for the technician; the choice is kept
+per browser (`sb.micOpen`, and in memory when storage is off). Folded in
+live mode (`body.micsfolded`), `placePanels` moves the Sendung and
+Hörer:innen panels into the metering column before `#pgbox`, so on a
+landscape tablet the playlist is left and files and queue right at full
+height; unfolded they go back into `#col2` before the files. Tests: the
+"mics fold away" block in `page-queue.test.ts` (the stub's `insertBefore`).
+
 **Logo**: `meters.logo` (svg/png/webp/jpg next to the config, checked at
 load) replaces the word "studiobox" in the header of the page and the
 spectator view (`brandHtml`, `__BRAND__` in `PAGE`, `<h1 id="brand">` in

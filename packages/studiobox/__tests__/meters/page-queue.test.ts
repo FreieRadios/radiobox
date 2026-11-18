@@ -93,6 +93,16 @@ class El {
     this.children.push(c);
     return c;
   }
+  /** Moves `c` here, before `ref` (or to the end); remembers where it went. */
+  insertBefore(c: El, ref: El | null): El {
+    c.parent?.children.splice(c.parent.children.indexOf(c), 1);
+    const i = ref ? this.children.indexOf(ref) : -1;
+    if (i < 0) this.children.push(c);
+    else this.children.splice(i, 0, c);
+    c.parent = this;
+    return c;
+  }
+  parent: El | null = null;
   /** Memoized so a handler the page attaches to a queried child is the one a
    *  test finds again. */
   querySelector(sel: string): El {
@@ -2563,5 +2573,58 @@ describe('meters page — Meine Sendung (the folders of the shows)', () => {
     expect(p.byId('gdState').textContent).toBe(
       'Für diese Sendung ist in zappa kein Ablauf vorbereitet'
     );
+  });
+});
+
+describe('meters page — the mics fold away', () => {
+  it('folds them for the host: one line of chips, the guide in their column', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    p.push({ type: 'hello', role: 'host' });
+    p.push(liveFrame());
+    expect(p.byId('chTitle').textContent).toBe('Mikrofone');
+    expect(p.byId('chTitle').attrs['aria-expanded']).toBe('false');
+    expect(p.byId('chBody').style.display).toBe('none');
+    expect(p.byId('chSum').style.display).toBe('');
+    const chips = p.byId('chSum').children;
+    expect(chips.map((c) => c.querySelector('b').textContent)).toEqual(['Host', 'Gast', 'Player']);
+    expect(chips.map((c) => c.querySelector('.chstate').textContent)).toEqual([
+      'OFFEN',
+      'STUMM',
+      'AN',
+    ]);
+    // Outlined while the mic carries talk.
+    expect(chips.map((c) => c.has('talk'))).toEqual([true, false, true]);
+    expect(p.byId('guidebox').parent).toBe(p.byId('metering'));
+    expect(p.byId('lisbox').parent).toBe(p.byId('metering'));
+  });
+
+  it('leaves them open for the technician, and folds on a tap, sending nothing', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    p.push({ type: 'hello', role: 'tech' });
+    p.push(liveFrame());
+    const before = p.sent.length;
+    expect(p.byId('chBody').style.display).toBe('');
+    expect(p.byId('chSum').style.display).toBe('none');
+    expect(p.byId('guidebox').parent).toBe(p.byId('col2'));
+    p.byId('chTitle').click();
+    expect(p.byId('chBody').style.display).toBe('none');
+    expect(p.byId('guidebox').parent).toBe(p.byId('metering'));
+    p.byId('chTitle').click();
+    expect(p.byId('chTitle').attrs['aria-expanded']).toBe('true');
+    // Back in the right-hand column, in their old order.
+    const col = p.byId('col2').children;
+    expect(p.byId('lisbox').parent).toBe(p.byId('col2'));
+    expect(col.indexOf(p.byId('guidebox'))).toBeLessThan(col.indexOf(p.byId('lisbox')));
+    expect(p.sent.slice(before)).toEqual([]);
+  });
+
+  it('keeps the panels where they are on a playout box', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    p.push({ type: 'hello', role: 'host' });
+    p.push(liveFrame({ channels: [] }));
+    expect(p.byId('guidebox').parent).not.toBe(p.byId('metering'));
   });
 });

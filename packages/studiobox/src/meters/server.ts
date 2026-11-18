@@ -944,6 +944,19 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
   background:var(--chc);box-shadow:0 0 0 1px var(--muted)}
  .chname b{font-size:.9375rem;font-weight:600;line-height:1.15;overflow:hidden;overflow-wrap:anywhere;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+ /* The mics folded: one line of chips, each the mic's name and its state
+    word; a chip is outlined while that mic carries talk. */
+ .chbody{display:flex;flex-direction:column;gap:12px}
+ .chsum{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;flex:1 1 auto;min-width:0}
+ .micpanel .lishead{flex-wrap:wrap}
+ .msum{display:inline-flex;align-items:baseline;gap:6px;padding:4px 10px;border-radius:999px;
+  background:var(--raised);border:2px solid transparent;font-size:.875rem;max-width:100%}
+ .msum b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .msum.talk{border-color:var(--ok)}
+ /* Folded, the guide and the listeners move into the mics' column: on a
+    landscape tablet the playlist sits left and the files and queue right,
+    each at full height. */
+ body.micsfolded .metering .gdbody{max-height:none}
  /* Channel state as a word (OFFEN / PAUSE / STUMM / AN), coloured on top. */
  .chstate{font-size:.75rem;font-weight:700;letter-spacing:.05em;color:var(--muted)}
  .chstate.open{color:var(--ok)}
@@ -1224,7 +1237,8 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  .gdq li{padding:8px 12px;border-radius:8px;background:var(--raised)}
  .gdq li.asked{background:transparent;color:var(--muted)}
  .gdq .ok{color:var(--ok);font-weight:700}
- .gdpick{min-height:44px;margin-left:auto;max-width:14em}
+ .gdpick{min-height:44px;margin-left:auto;max-width:14em;padding:0 8px;font:inherit;font-size:.9375rem;
+  color:var(--text);background:var(--raised);border:1px solid var(--border);border-radius:8px}
  .gdpl{display:flex;flex-direction:column;gap:8px}
  .gdplhead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
  .gdplhead h3{margin:0;color:var(--muted);font-size:.875rem;font-weight:600}
@@ -1370,8 +1384,12 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
 <div id="say" class="sr" role="status"></div>
 <main class="content">
 <div class="metering" id="metering">
- <section class="panel" aria-labelledby="chTitle">
-  <h2 id="chTitle">Kanäle</h2>
+ <section class="panel micpanel" id="micbox" aria-labelledby="chTitle">
+  <div class="lishead">
+   <h2><button class="qt" id="chTitle" aria-expanded="true" aria-controls="chBody" title="ein-/ausklappen">Kanäle</button></h2>
+   <div class="chsum" id="chSum" style="display:none"></div>
+  </div>
+  <div class="chbody" id="chBody">
   <div class="chscroll">
    <div class="chgrid chhead"><span>Kanal</span><span class="td">Trim</span><span>Pegel</span><span class="td">Gate</span><span class="td">Comp</span><span class="td">Automix</span><span class="td">Leveler</span><span class="td"></span></div>
    <div id="rows"></div>
@@ -1386,8 +1404,9 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
    <button id="trimAuto" aria-pressed="false" title="Auto-Pegel: der Trim folgt der Stimme an diesem Mikro">Auto-Pegel</button>
    <button id="trimClose" class="icon" aria-label="Trim schließen">✕</button>
   </div>
+  </div>
  </section>
- <section class="panel techonly" aria-labelledby="pgTitle">
+ <section class="panel techonly" id="pgbox" aria-labelledby="pgTitle">
   <div class="lufs">
    <div><h2 id="pgTitle">Programm</h2><div class="sub">Momentan <span id="mom">–</span> LUFS</div></div>
    <div><span class="big" id="st">–</span> <span class="unit">LUFS kurz</span></div>
@@ -1403,7 +1422,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
   </div>
  </section>
 </div>
-<div class="col2">
+<div class="col2" id="col2">
  <section class="panel techonly" id="abhBox" style="display:none" aria-labelledby="abhTitle">
   <h2 id="abhTitle">Abhören</h2>
   <div class="abh">
@@ -1739,6 +1758,11 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
      <span class="k">STUMM</span> (von der Technik abgeschaltet),
      <span class="k">FREI</span> (in dieses Mikro hat noch niemand gesprochen —
      es ist trotzdem offen, das erste Wort geht auf Sendung).</li>
+     <li>Ein Tipp auf die Überschrift klappt die Mikros zu: dann steht jedes
+     nur noch mit Namen und Zustand in einer Zeile (umrandet, solange dort
+     gesprochen wird), und <b>Sendung</b> und <b>Hörer:innen</b> rücken in
+     diese Spalte – mehr Platz für Playlist, Ordner und Warteschlange. Für
+     die Moderation ist das von Anfang an so; das Gerät merkt sich die Wahl.</li>
      <li class="techonly">Namen und Kabelfarben der Mikros: ⋮ →
      <b>Einstellungen</b> → Mikrofone.</li>
      <li class="techonly"><b>Trim</b>: ein Klick auf den Wert öffnet die
@@ -1849,7 +1873,28 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
   document.body.classList.toggle('host',!tech());
   // The technician may look at every view (⋮ → Ansicht), the host layout too.
   document.body.classList.toggle('rtech',r==='tech');
-  $('chTitle').textContent=tech()?'Kanäle':'Mikrofone';}
+  $('chTitle').textContent=tech()?'Kanäle':'Mikrofone';
+  renderMicFold();}
+ // The mics fold away to one line (remembered per browser): during a show
+ // nobody at the desk can do much about a level, and the room is better
+ // spent on what gets touched. Folded by default for the host, open for the
+ // technician, who trims. Folded, the guide and the listener panels move
+ // into the mics' column (live mode only — a playout box has no such column).
+ let micChoice=null;
+ const micOpen=()=>{const v=micChoice!==null?micChoice:sget('sb.micOpen');return v===null?tech():v==='1';};
+ let micPlaced=null;
+ function renderMicFold(){const open=micOpen();
+  $('chTitle').setAttribute('aria-expanded',open?'true':'false');
+  show($('chBody'),open);show(chSum,!open);
+  document.body.classList.toggle('micsfolded',!open);
+  placePanels();}
+ function placePanels(){
+  const up=!micOpen()&&document.body.classList.contains('live');
+  if(up===micPlaced)return;micPlaced=up;
+  const gb=$('guidebox'),lb=$('lisbox');
+  if(up){const m=$('metering'),pg=$('pgbox');m.insertBefore(gb,pg);m.insertBefore(lb,pg);}
+  else{const c=$('col2'),f=$('files');c.insertBefore(gb,f);c.insertBefore(lb,f);}}
+ $('chTitle').onclick=()=>{micChoice=micOpen()?'0':'1';sset('sb.micOpen',micChoice);renderMicFold();};
  // Level meters span −60…0 dB. The zone colours are a fixed gradient in the
  // bar; per frame only the cover (and the peak tick) move.
  const pct=db=>isFinite(db)?Math.max(0,Math.min(100,(db+60)/60*100)):0;
@@ -1885,11 +1930,11 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  // Build the meter rows once (rebuilding only when the channel set changes) and
  // update cell contents in place each frame. Rebuilding the rows every frame
  // would destroy the per-row mute buttons mid-click, breaking the toggle.
- const rowsEl=document.getElementById('rows');
+ const rowsEl=document.getElementById('rows'),chSum=document.getElementById('chSum');
  let rowEls=null;
  function ensureRows(channels){
   if(rowEls&&rowEls.length===channels.length&&rowEls.every((r,i)=>r.label===channels[i].label))return;
-  rowsEl.innerHTML='';
+  rowsEl.innerHTML='';chSum.innerHTML='';
   rowEls=channels.map(c=>{const row=document.createElement('div');const mic=c.role==='mic';
    row.className='chgrid chrow';
    // gate / comp GR / automix are mic-only concepts — music rows leave them blank.
@@ -1903,7 +1948,10 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
    const lvl=levelMeter(q('.s-lvl .meter'),q('.s-lvl .cover'),q('.s-lvl .peak'));
    const trim=mic?q('.trimbtn'):null;
    if(trim)trim.onclick=()=>openTrim(trimLabel===c.label?null:c.label);
-   return {label:c.label,mic:mic,st:'',hi:{},fresh:true,name:null,color:null,nameBox:q('.chname'),nameEl:q('.chname b'),state:q('.chstate'),lvl:lvl,lvlVal:q('.s-lvl .val'),trim:trim,trimDb:null,auto:null,
+   const chip=document.createElement('span');chip.className='msum';
+   chip.innerHTML='<b></b><span class="chstate"></span>';chSum.appendChild(chip);
+   return {label:c.label,mic:mic,st:'',hi:{},fresh:true,name:null,color:null,chip:chip,chipName:chip.querySelector('b'),
+    chipState:chip.querySelector('.chstate'),talk:false,nameBox:q('.chname'),nameEl:q('.chname b'),state:q('.chstate'),lvl:lvl,lvlVal:q('.s-lvl .val'),trim:trim,trimDb:null,auto:null,
     gate:q('.s-gate .cover'),gateVal:q('.s-gate .val'),comp:q('.s-comp .cover'),compVal:q('.s-comp .val'),
     mix:q('.s-mix .cover'),mixVal:q('.s-mix .val'),lev:q('.s-lev .fill'),levVal:q('.s-lev .val'),mbtn:q('.mtbtn')};});
  }
@@ -1912,11 +1960,12 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
   channels.forEach((c,i)=>{const r=rowEls[i];
    // Name and cable colour can be changed live (Einstellungen): in place.
    const nm=c.name||c.label;
-   if(nm!==r.name){r.name=nm;r.nameEl.textContent=nm;r.nameEl.title=nm===c.label?nm:nm+' ('+c.label+')';
+   if(nm!==r.name){r.name=nm;r.nameEl.textContent=nm;r.chipName.textContent=nm;r.nameEl.title=nm===c.label?nm:nm+' ('+c.label+')';
     r.lvl.el.setAttribute('aria-label','Pegel '+nm);if(trimLabel===c.label)showTrim();}
    const col=c.color||'';
    if(col!==r.color){r.color=col;r.nameBox.classList.toggle('cc',!!col);r.nameBox.style.setProperty('--chc',col);}
    setLevel(r.lvl,c.outDb,now);
+   const talk=c.outDb>-40;if(talk!==r.talk){r.talk=talk;r.chip.classList.toggle('talk',talk);}
    const lvlHi=hiOf(r.hi,'lvl',c.outDb),compHi=hiOf(r.hi,'comp',Math.abs(c.compGrDb));
    // A row built mid-window gets its numbers at once, not a second later.
    const n=nums||r.fresh;r.fresh=false;
@@ -1953,6 +2002,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
     r.state.textContent=st;
     r.state.title=st==='FREI'?'Noch niemand gehört – offen, sobald jemand spricht':'';
     r.state.className='chstate'+(st==='STUMM'?'':st==='PAUSE'?' pause':st==='LEISER'?' duck':' open');
+    r.chipState.textContent=st;r.chipState.className=r.state.className;
     r.mbtn.className='mtbtn td'+(c.muted?' on':'');
     r.mbtn.textContent=c.muted?'Stumm':r.mic?'Offen':'An';
     setPressed(r.mbtn,c.muted);}
@@ -2504,6 +2554,7 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
    // The help text only describes controls this box actually has.
    document.body.classList.toggle('playout',playoutOnly);
    document.body.classList.toggle('live',!playoutOnly);
+   placePanels();
    document.body.classList.toggle('recorder',!!s.recorder);
    setRecLine(s);
    mbtn.style.display=playoutOnly?'none':'';
