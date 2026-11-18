@@ -198,7 +198,10 @@ anything, look at a snapshot (`recording`, `air.state`):
   the page shows "Kein Ton vom Mischpult" on top (`#capWarn`), and
   `playFile` / `queuePlay` / `queueStart` are refused meanwhile, so a click
   does not eat queue items to no effect (2026-11-18: the Flow 8 was unplugged
-  at rz-studio and the queue emptied on clicks).
+  at rz-studio and the queue emptied on clicks). A recording stop waits for
+  the look-ahead in samples, so without the card it finishes at once
+  (`stopRecording`, and `checkCapture` every second for a stop already
+  waiting).
 - **Two sound cards, two clocks.** The capture card clocks the DSP graph; the
   output card pulls from the air-delay FIFO (`Monitor.writeThen`: the next
   block is written when the pipe took the last one, so nothing queues inside

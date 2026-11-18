@@ -119,6 +119,7 @@ export class Pipeline {
   private lastPlayingFree = false;
   private tailFree = false;
   private trimTimer: NodeJS.Timeout | null = null;
+  private captureTimer: NodeJS.Timeout | null = null;
   private savedTrimChanges = 0;
   private savedHeard = 0;
   private monitor: Monitor | null;
@@ -894,9 +895,25 @@ export class Pipeline {
     if (!this.recorder || !this.recordingArmed) return;
     this.recordingArmed = false;
     this.recordStopAt = this.samples + this.graph.latencySamples;
+    // The look-ahead plays out on the capture card's clock: without it the
+    // stop would wait forever, so it is done at once.
+    if (this.captureDown()) {
+      log.info('recording stops now (no audio from the capture card)');
+      this.finishRecording();
+      return;
+    }
     log.info(
       `recording stops in ${(this.graphLatencyMs / 1000).toFixed(1)} s (look-ahead plays out)`
     );
+  }
+
+  /** Every second: a stop waiting for the look-ahead finishes at once when
+   *  the capture card went away meanwhile (see stopRecording). */
+  private checkCapture(): void {
+    if (this.recordStopAt !== null && this.captureDown()) {
+      log.info('recording stops now (the capture card went away)');
+      this.finishRecording();
+    }
   }
 
   private finishRecording(): void {
@@ -1396,6 +1413,8 @@ export class Pipeline {
     this.scheduler?.start();
     this.autoStartStream?.();
     this.startHealthProbe();
+    this.captureTimer = setInterval(() => this.checkCapture(), 1000);
+    this.captureTimer.unref?.();
     this.blyxa?.start();
     this.publish?.start();
     if (this.graph.autoTrimEnabled) {
@@ -1439,6 +1458,7 @@ export class Pipeline {
     if (this.metersTimer) clearInterval(this.metersTimer);
     if (this.healthTimer) clearInterval(this.healthTimer);
     if (this.trimTimer) clearInterval(this.trimTimer);
+    if (this.captureTimer) clearInterval(this.captureTimer);
     this.loopDelay?.disable();
     this.scheduler?.stop();
     if (this.stopTimer) clearTimeout(this.stopTimer);

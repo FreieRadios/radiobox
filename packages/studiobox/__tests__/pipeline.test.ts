@@ -134,6 +134,34 @@ describe('Pipeline: air delay and Sendezeit (roadmap M1.2)', () => {
     expect(pipeline.snapshot().captureDown).toBe(false);
   });
 
+  it('stops a recording at once when no audio comes from the capture card', async () => {
+    const { pipeline, p, quiet } = make();
+    const internals = p as unknown as { checkCapture(): void };
+    quiet(0.5);
+    p.onCommand('recording', true);
+    quiet(1);
+    expect(pipeline.snapshot().recording).toBe(true);
+    // The mixer goes away; a stop does not wait for a look-ahead that never plays out.
+    now += 3_500;
+    const done = exited(p.recorder);
+    p.onCommand('recording', false);
+    expect(pipeline.snapshot().recording).toBe(false);
+    await done;
+
+    // Stopped while the mixer was there, which then went away before the
+    // look-ahead had played out: the next check finishes it.
+    quiet(0.5);
+    p.onCommand('recording', true);
+    quiet(1);
+    p.onCommand('recording', false);
+    expect(pipeline.snapshot().recording).toBe(true); // the look-ahead plays out
+    const done2 = exited(p.recorder);
+    now += 3_500;
+    internals.checkCapture();
+    expect(pipeline.snapshot().recording).toBe(false);
+    await done2;
+  });
+
   it('airs the programme D after the room and reports the measured delay', () => {
     const { pipeline, aired, feed } = make();
     expect(pipeline.snapshot().air).toMatchObject({
