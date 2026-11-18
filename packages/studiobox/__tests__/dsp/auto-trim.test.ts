@@ -1,5 +1,6 @@
 import { AutoTrim } from '../../src/dsp/auto-trim';
 import { AutoTrimConfig } from '../../src/config/schema';
+import { rng } from '../../test-support/voice';
 
 const CFG: AutoTrimConfig = {
   enabled: true,
@@ -18,6 +19,38 @@ function feed(t: AutoTrim, sec: number, levelDb: number, talker = true): number 
   let trim = t.trimDb;
   for (let i = 0; i < Math.round(sec / DT); i++) trim = t.update(levelDb, talker, DT);
   return trim;
+}
+
+/**
+ * Speech as Auto-Pegel sees it: frame levels spread around a median (sd
+ * `sd` dB, Gaussian), so the power mean sits ~2.9 dB over the median as it
+ * does for real voices (replays: 2-5 dB). Returns the trims, one per hop.
+ */
+function talk(t: AutoTrim, sec: number, medianDb: number, r: () => number, sd = 5): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < Math.round(sec / DT); i++) {
+    // Box-Muller from the deterministic generator ([-1, 1) -> (0, 1]).
+    const u = (r() + 1) / 2 || 1e-9;
+    const v = (r() + 1) / 2;
+    const g = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+    out.push(t.update(medianDb + sd * g, true, DT));
+  }
+  return out;
+}
+
+/** Seconds of talk until the trims stay within `tol` dB of `want`. */
+function settles(trims: number[], want: number, tol: number): number {
+  for (let i = 0; i < trims.length; i++)
+    if (trims.slice(i).every((x) => Math.abs(x - want) < tol)) return (i + 1) * DT;
+  return Infinity;
+}
+
+/** A voice that has been talking for a minute at a -45 dBFS median. */
+function settled(seed = 3): { t: AutoTrim; r: () => number; trim: number } {
+  const r = rng(seed);
+  const t = new AutoTrim({ ...CFG, maxDb: 36 }, 0);
+  talk(t, 60, -45, r);
+  return { t, r, trim: t.trimDb };
 }
 
 describe('AutoTrim', () => {
@@ -114,5 +147,65 @@ describe('AutoTrim', () => {
     t.seed(14, 6);
     // Speech exactly where the measured trim puts it: nothing moves.
     expect(feed(t, 10, -34)).toBe(14);
+  });
+
+  describe('a shout is not a new level', () => {
+    it('a 0.5 s shout 30 dB over the speech moves the trim by less than 2 dB', () => {
+      const { t, r, trim } = settled();
+      const after = [...talk(t, 0.5, -15, r, 4), ...talk(t, 30, -45, r)];
+      const worst = Math.max(...after.map((x) => Math.abs(x - trim)));
+      expect(worst).toBeLessThan(2);
+    });
+
+    it('a 2 s scream (+25 dB) costs a few dB, not twenty', () => {
+      const { t, r, trim } = settled();
+      const after = [...talk(t, 2, -20, r, 4), ...talk(t, 30, -45, r)];
+      expect(Math.max(...after.map((x) => trim - x))).toBeLessThan(6);
+      expect(Math.abs(after[after.length - 1] - trim)).toBeLessThan(2);
+    });
+
+    it('a 3 s laugh (+20 dB) does not count as a knob turn', () => {
+      const { t, r, trim } = settled();
+      const after = [...talk(t, 3, -25, r, 4), ...talk(t, 30, -45, r)];
+      // The mean takes some of it (a 10 s window); the knob-turn rule, which
+      // used to adopt the laugh as the new level (-17 dB), stays out.
+      expect(Math.max(...after.map((x) => trim - x))).toBeLessThan(8);
+      expect(t.turns.up).toBe(0);
+    });
+
+    it('stray frames over minutes are not a knob turned down', () => {
+      const { t, r, trim } = settled();
+      // Bleed taken for this mic's talker: a frame at -62 every 4 s for two
+      // minutes (2.4 s of "talk", most of the window by count) ...
+      for (let i = 0; i < 60; i++) {
+        t.update(-62, true, DT);
+        feed(t, 4 - DT, -62, false);
+      }
+      // ... then the voice is back where it was.
+      const after = talk(t, 10, -45, r);
+      expect(Math.max(...after.map((x) => Math.abs(x - trim)))).toBeLessThan(3);
+      expect(t.turns.down).toBe(0);
+    });
+
+    it('still follows a knob turned down 10 dB within ~4 s of talk', () => {
+      const { t, r, trim } = settled();
+      expect(settles(talk(t, 20, -55, r), trim + 10, 2)).toBeLessThan(4.5);
+      expect(t.turns.down).toBe(1);
+    });
+
+    // Upwards a turn has to stay for 6 s of talk before it counts (a laugh
+    // or an excited phrase holds the median up for seconds); the old rule,
+    // on the power mean, took ~7 s for +10 dB on speech like this too.
+    it('follows a knob turned up 10 dB within ~8 s of talk', () => {
+      const { t, r, trim } = settled();
+      expect(settles(talk(t, 20, -35, r), trim - 10, 2)).toBeLessThan(8.5);
+      expect(t.turns.up).toBe(1);
+    });
+
+    it('follows a knob turned up 15 dB within ~8 s of talk', () => {
+      const { t, r, trim } = settled();
+      expect(settles(talk(t, 20, -30, r), trim - 15, 2)).toBeLessThan(8.5);
+      expect(t.turns.up).toBe(1);
+    });
   });
 });

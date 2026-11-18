@@ -753,8 +753,14 @@ configs by hand, so absent = off there).
   tail is the loudest thing left). Levels are Einmessen's: raw RMS, no trim,
   frames ≥ 12 dB over the floor (10th percentile of 10 s). `AutoTrim`: power
   mean over the last 10 s of that mic's talk (a sliding window, symmetric up
-  and down), a knob turn = last 2 s more than 6 dB off for 1 s → the window
-  keeps only those 2 s; trim moves only with ≥ 1.5 s of talk in the last 10 s,
+  and down), each frame **clipped** at the window's median + 13 dB (≈ the
+  mean + 10: a shout or laugh is not a new level; 2026-11-17); a knob turn =
+  the median of the last 2 s of talk more than 6 dB off the window's median
+  (frozen when they start to disagree), for 1 s downwards and **6 s
+  upwards** (a laugh or an excited phrase holds it up for seconds), and only
+  while those 2 s were heard within the last 5 s (stray bleed frames over
+  minutes read as a knob turned down) → the window keeps only those 2 s;
+  trim moves only with ≥ 1.5 s of talk in the last 10 s,
   glides `rateDbPerSec` (3× for a new voice, after a knob turn, or > 6 dB
   off), deadband 0.5 dB, clamped `minDb`..`maxDb`. The graph applies it with
   `ChannelStrip.setTrim` (50 ms glide, nothing rebuilt). **No learning while
@@ -768,6 +774,11 @@ configs by hand, so absent = off there).
   multitrack of 2026-10-07: 95 % agreement with an offline (numpy) talker
   labelling, trims G1 ≈ 12–22, G2 ≈ 10–25, Host ≈ 15–26 dB over the show
   (the hand trims had ended at 14 / 15.4 / 19), < 1 % of a core for 4 mics.
+  The shout fix, replayed on a children's show (4 mics) and a talk show
+  (3 mics): trim excursions over 6 dB after a mic's first minute 20 → 2 and
+  11 → 1 (the rest are real changes the old code made too); a 0.5 s shout
+  30 dB over the speech moves the trim 1.5 dB (was 20). A knob turned up
+  10 dB is followed within ~7 s of talk (as before), down within ~4 s.
 - **Auto-arm** (`output.backup.autoArm`): `Pipeline.onScheduledStart` arms
   the recording when the scheduler cues a file and nobody has armed it.
 - **Music-free export** (`output.musicFree`, `audio/music-free.ts`): the graph
@@ -1024,14 +1035,14 @@ The milestone plan toward a stable version (session-ready M1, stable M2) is in
       path-traversal-safe resolution in `src/pipeline.ts`; config in
       `src/config/schema.ts`/`load.ts` + `studiobox.example.yaml`. Covered by
       `__tests__/audio/file-player.test.ts`.
-- [ ] **Auto-Pegel: a shout is not a new level.** A shout or laugh 20–38 dB
-      over a child's speech dominates the 10 s power mean and trips the
-      knob-turn rule: the trim drops 6–17 dB for up to a minute (seen seven
-      times in one replayed show). Clip each talk frame at the running
-      estimate + 10 dB before it enters the mean (`src/dsp/auto-trim.ts`).
-      _Done when:_ a test with a 0.5 s burst 30 dB over the speech moves the
-      trim by < 2 dB, a real 10 dB gain change is still followed within
-      ~3 s, and a replay (`tools/replay/`) shows no such drops.
+- [x] **Auto-Pegel: a shout is not a new level.** Done 2026-11-17
+      (`src/dsp/auto-trim.ts`, see Auto-Pegel above): frames clipped at the
+      median + 13 dB, the knob-turn rule on medians (6 s upwards, dense
+      talk only). A 0.5 s burst 30 dB over the speech moves the trim
+      1.5 dB; a 10 dB turn down is followed in ~4 s of talk, up in ~7 s
+      (the old rule took as long on real speech; ~3 s held only for
+      constant-level test frames, and a faster upward rule lets a 3 s laugh
+      pull the trim down 14 dB); the replays show no such drops.
 - [ ] **The Flow 8's gain over USB MIDI.** The mixer takes CC 8 per input
       (−20…+60 dB) on the USB port the audio uses. Step 1: `gainDb` per
       channel in the config, sent at start (a known mixer state every
