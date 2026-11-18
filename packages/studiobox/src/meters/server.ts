@@ -911,6 +911,9 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  /* Programme: the show on air and the next one, from blyxa's plan, for host
     and technician. One calm line under the header, absent without blyxa; no
     live region (its countdown would chatter in a screen reader). */
+ /* The capture card is gone: said in words, on top, until it is back. */
+ .capwarn{flex:0 0 auto;margin:12px max(24px,env(safe-area-inset-right)) 0 max(24px,env(safe-area-inset-left));
+  padding:10px 14px;border:2px solid var(--warn);border-radius:8px;color:var(--warn);font-weight:600}
  .progline{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;
   margin:12px max(24px,env(safe-area-inset-right)) 0 max(24px,env(safe-area-inset-left));font-size:1rem}
  .progline .pnow{font-weight:600;overflow-wrap:anywhere}
@@ -1383,6 +1386,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
 </header>
 <div id="setupLine" class="banner" role="status" style="display:none"></div>
 <div id="recline" class="recline" style="display:none"></div>
+<p id="capWarn" class="capwarn" role="alert" style="display:none">Kein Ton vom Mischpult – ist es eingeschaltet und per USB verbunden? Bis dahin spielt studiobox nichts ab und nimmt nichts auf.</p>
 <div id="prog" class="progline" style="display:none"><span id="progNow" class="pnow"></span><span id="progLeft" class="pleft"></span><span id="progNext" class="pnext"></span><span id="progNote" class="pnote"></span></div>
 <div id="say" class="sr" role="status"></div>
 <main class="content">
@@ -1761,6 +1765,11 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
      <span class="k">STUMM</span> (von der Technik abgeschaltet),
      <span class="k">FREI</span> (in dieses Mikro hat noch niemand gesprochen —
      es ist trotzdem offen, das erste Wort geht auf Sendung).</li>
+     <li>Steht oben <b>„Kein Ton vom Mischpult“</b>, kommt vom Pult nichts an
+     (aus, USB-Kabel ab). Dann läuft nichts: Titel starten nicht (die
+     Warteschlange bleibt, wie sie ist), und es wird nichts aufgenommen. Pult
+     einschalten bzw. anstecken – nach ein paar Sekunden geht es von selbst
+     weiter.</li>
      <li>Ein Tipp auf die Überschrift klappt die Mikros zu: dann steht jedes
      nur noch mit Namen und Zustand in einer Zeile (umrandet, solange dort
      gesprochen wird), und <b>Sendung</b> und <b>Hörer:innen</b> rücken in
@@ -2157,7 +2166,7 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   k==='usb'?'Stream ans Pult beenden?':k==='stream'?'USB ans Pult beenden?':'Beides?');
  // Music return to the room (the mixer's USB playback): no programme hangs on
  // it, so it is a plain switch.
- const retBtn=$('ret');let musicReturn=null,retFault=false;
+ const retBtn=$('ret');let musicReturn=null,retFault=false,capDown=false;
  function setRet(){setTog(retBtn,'mon techonly',musicReturn,'Musik-Rückweg läuft',retFault?'Musik-Rückweg: Gerät fehlt':'Musik-Rückweg aus','Der Musik-Rückweg ins Studio');
   if(retFault&&musicReturn===false)retBtn.title='Das Pult antwortet nicht — studiobox versucht es jede Sekunde neu';}
  retBtn.onclick=()=>{if(musicReturn===null||!tech())return;musicReturn=!musicReturn;setRet();send({type:'musicReturn',value:musicReturn});};
@@ -2577,6 +2586,8 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
    const sv=s.serve||null;
    if(JSON.stringify(sv)!==JSON.stringify(serve)){serve=sv;setSrv();}
    const mr=typeof s.musicReturn==='boolean'?s.musicReturn:null;
+   // No audio from the mixer: nothing plays (the box refuses to start files).
+   const cd=s.captureDown===true;if(cd!==capDown){capDown=cd;show($('capWarn'),cd);}
    const rf=s.musicReturnFault===true;
    if(mr!==musicReturn||rf!==retFault){musicReturn=mr;retFault=rf;setRet();}
    // The tone only exists where there is a local output to put it on.

@@ -112,6 +112,28 @@ const exited = (r: { once(e: 'exit', f: () => void): void } | null) =>
   new Promise<void>((resolve) => (r ? r.once('exit', () => resolve()) : resolve()));
 
 describe('Pipeline: air delay and Sendezeit (roadmap M1.2)', () => {
+  it('says when the capture card is gone, and starts nothing then', () => {
+    const { pipeline, p, quiet } = make();
+    const handled: string[] = [];
+    (p as unknown as { playQueue: unknown }).playQueue = {
+      handleCommand: (type: string) => (handled.push(type), true),
+    };
+    quiet(1);
+    expect(pipeline.snapshot().captureDown).toBe(false);
+    p.onCommand('queueStart');
+    expect(handled).toEqual(['queueStart']);
+    // The mixer goes away: no block for longer than the limit.
+    now += 3_500;
+    expect(pipeline.snapshot().captureDown).toBe(true);
+    p.onCommand('queuePlay', { id: 1 });
+    p.onCommand('queueStart');
+    p.onCommand('queueRemove', { id: 2 }); // editing the list still works
+    expect(handled).toEqual(['queueStart', 'queueRemove']);
+    // Back: the next block clears it.
+    quiet(0.1);
+    expect(pipeline.snapshot().captureDown).toBe(false);
+  });
+
   it('airs the programme D after the room and reports the measured delay', () => {
     const { pipeline, aired, feed } = make();
     expect(pipeline.snapshot().air).toMatchObject({

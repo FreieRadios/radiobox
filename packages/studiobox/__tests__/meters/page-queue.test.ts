@@ -2628,3 +2628,16 @@ describe('meters page — the mics fold away', () => {
     expect(p.byId('guidebox').parent).not.toBe(p.byId('metering'));
   });
 });
+
+describe('meters page — no audio from the mixer', () => {
+  it('says so on top while the box reports it, and not otherwise', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    p.push(liveFrame({ captureDown: false }));
+    expect(p.byId('capWarn').style.display).not.toBe(''); // hidden in the markup
+    p.push(liveFrame({ captureDown: true }));
+    expect(p.byId('capWarn').style.display).toBe('');
+    p.push(liveFrame({ captureDown: false }));
+    expect(p.byId('capWarn').style.display).toBe('none');
+  });
+});

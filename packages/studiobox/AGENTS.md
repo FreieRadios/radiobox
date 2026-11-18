@@ -191,6 +191,14 @@ anything, look at a snapshot (`recording`, `air.state`):
   must be flushed so the harbor doesn't stall.
 - If capture fails with a device-busy error, check for other holders with
   `fuser -v /dev/snd/*` (or run `doctor`, which names the holder).
+- **No capture card, no programme.** The capture card's blocks clock the
+  whole live graph: without them (mixer off or unplugged) a started file
+  never advances and nothing airs or is recorded. The pipeline marks
+  `captureDown` in the snapshot after 3 s without a block (`CAPTURE_LOST_MS`),
+  the page shows "Kein Ton vom Mischpult" on top (`#capWarn`), and
+  `playFile` / `queuePlay` / `queueStart` are refused meanwhile, so a click
+  does not eat queue items to no effect (2026-11-18: the Flow 8 was unplugged
+  at rz-studio and the queue emptied on clicks).
 - **Two sound cards, two clocks.** The capture card clocks the DSP graph; the
   output card pulls from the air-delay FIFO (`Monitor.writeThen`: the next
   block is written when the pipe took the last one, so nothing queues inside

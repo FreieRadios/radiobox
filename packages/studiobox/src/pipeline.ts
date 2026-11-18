@@ -54,8 +54,16 @@ const TRIM_SAVE_MS = 30_000;
 const RETURN_BACKLOG_SEC = 0.5;
 
 /** What the live pipeline adds to the graph's meter snapshot. */
+/** How long without a block from the capture card counts as lost. */
+const CAPTURE_LOST_MS = 3_000;
+/** Commands that start playback, which needs the capture card's clock. */
+const PLAY_COMMANDS = new Set(['playFile', 'queuePlay', 'queueStart']);
+
 export interface LiveStatus {
   air: AirStatus;
+  /** No audio from the capture card for CAPTURE_LOST_MS (mixer off or
+   *  unplugged): nothing plays, airs or is recorded until it is back. */
+  captureDown: boolean;
   musicReturn: boolean | null;
   /** Switched on but the device keeps failing (missing, unplugged): the
    *  pipeline retries every second. */
@@ -189,6 +197,8 @@ export class Pipeline {
   private loopDelay: IntervalHistogram | null = null;
   private healthTimer: NodeJS.Timeout | null = null;
   private blockMaxMs = 0; // longest single onBlock() since the last report
+  /** When the capture card last delivered a block (the clock of everything). */
+  private lastBlockAt = Date.now();
   private pumpGapMaxMs = 0; // longest pause between two output blocks
   private lastPumpMs = 0;
   private returnDropped = 0;
@@ -532,7 +542,19 @@ export class Pipeline {
   // ---------------------------------------------------------------- commands
 
   /** Handle a control message from the meters page. */
+  /** The capture card has delivered nothing for a while: the graph, and with
+   *  it the file player, stands still. */
+  private captureDown(now = Date.now()): boolean {
+    return now - this.lastBlockAt > CAPTURE_LOST_MS;
+  }
+
   private onCommand(type: string, value: unknown): void {
+    // Without the capture card nothing would play, yet the queue would lose
+    // the item: refuse, and the page says why (`captureDown`).
+    if (PLAY_COMMANDS.has(type) && this.captureDown()) {
+      log.warn(`${type} refused: no audio from the capture card (mixer off or unplugged?)`);
+      return;
+    }
     if (type === 'micsMuted') {
       const muted = !!value;
       this.graph.setMicsMuted(muted);
@@ -1044,6 +1066,7 @@ export class Pipeline {
 
   /** One capture block: file player -> graph -> return, recorders, FIFO. */
   private onBlock(input: Float32Array[]): void {
+    this.lastBlockAt = Date.now();
     const t0 = performance.now();
     this.processBlock(input);
     const took = performance.now() - t0;
@@ -1244,6 +1267,7 @@ export class Pipeline {
     return {
       ...this.graph.getMeters(),
       air: this.airStatus(),
+      captureDown: this.captureDown(now),
       musicReturn: this.ret ? this.ret.up(now) : null,
       musicReturnFault: !!this.ret && this.returnArmed && this.ret.failing(now),
       returnGainDb: this.ret ? this.graph.returnLevelDb : null,
