@@ -513,6 +513,55 @@ describe('ListenerFeed — the episode guide', () => {
     t.feed.stop();
   });
 
+  it("serves a picked show's guide: its airing next, its episode, its playlist", async () => {
+    const { f } = fakeFiles(['Musik/a.flac']);
+    const t = setup({}, undefined, f); // 18:20: Wochenmarkt on air
+    withGuide(t);
+    t.blyxa.data.tracks!['ep-korn'] = [
+      { id: 'l1', artist: 'A', title: 'Eins', file: 'Musik/a.flac' },
+    ];
+    t.feed.start();
+    await settle();
+    const g = await t.feed.guideOfShow('stadtgefluester');
+    expect(g).toMatchObject({
+      show: { slug: 'stadtgefluester', name: 'Stadtgeflüster', startMs: at(2026, 9, 30, 19) },
+      guide: 'ok',
+      episode: { id: 'ep-korn', tracks: [{ id: 'l1', state: 'nofolder' }] },
+    });
+    // Asked again at once: the same answer, not another round trip.
+    const n = t.blyxa.guide().length;
+    await t.feed.guideOfShow('stadtgefluester');
+    expect(t.blyxa.guide().length).toBe(n);
+    // The show on air comes from what is pushed anyway.
+    expect(await t.feed.guideOfShow('wochenmarkt')).toMatchObject({
+      show: { slug: 'wochenmarkt' },
+      episode: { id: 'ep-markt' },
+    });
+    expect(t.blyxa.guide().length).toBe(n);
+    // A show nobody prepared: none, by its slug.
+    expect(await t.feed.guideOfShow('gibts-nicht')).toMatchObject({
+      show: { slug: 'gibts-nicht', name: 'gibts-nicht', startMs: null },
+      guide: 'none',
+      episode: null,
+    });
+    t.feed.stop();
+  });
+
+  it("answers a picked show's guide from the cache while blyxa is away", async () => {
+    const t = setup();
+    withGuide(t);
+    t.feed.start();
+    await settle();
+    await t.feed.guideOfShow('stadtgefluester');
+    t.blyxa.setDown(true);
+    await jest.advanceTimersByTimeAsync(16_000);
+    expect(await t.feed.guideOfShow('stadtgefluester')).toMatchObject({
+      guide: 'unavailable',
+      episode: { id: 'ep-korn' },
+    });
+    t.feed.stop();
+  });
+
   it('marks every track without a show folder on this box', async () => {
     const t = setup(); // no folders at all
     withGuide(t);

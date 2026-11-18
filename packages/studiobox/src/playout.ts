@@ -146,6 +146,7 @@ export class PlayoutPipeline {
       this.blyxa = feed;
       this.meters?.onListListeners(() => feed.status());
       this.meters?.onListProgramme(() => feed.programmeStatus());
+      this.meters?.onShowGuide((slug) => feed.guideOfShow(slug));
     }
     // Repeats from the programme: the recording of the original airing,
     // scheduled beside the timestamped files (see repeats.ts).

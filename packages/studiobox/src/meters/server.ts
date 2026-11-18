@@ -7,7 +7,7 @@ import { MeterSnapshot } from '../dsp/graph';
 import { FileEntry, FolderEntry } from '../audio/file-dirs';
 import { QueueItem } from '../audio/play-queue';
 import { PublishJob } from '@freieradios/publish';
-import { ListenerStatus } from '../listeners/feed';
+import { ListenerStatus, ShowGuide } from '../listeners/feed';
 import { ProgrammeStatus } from '../listeners/programme';
 import { ScheduleEntry } from '../schedule';
 import { MissingRepeat } from '../repeats';
@@ -31,7 +31,7 @@ const VIEW_ROUTES = new Set([
 ]);
 
 /** Routes that expose the file tree: operators only (technician, host). */
-const DATA_ROUTES = new Set(['/folders', '/files', '/scheduled', '/preview']);
+const DATA_ROUTES = new Set(['/folders', '/files', '/scheduled', '/preview', '/guide']);
 
 /** The role links with their QR codes ("Geräte verbinden"): the keys to the
  *  session, so the technician's alone. */
@@ -193,6 +193,7 @@ export class MeterServer {
     null;
   private onFolders: (() => FolderEntry[]) | null = null;
   private onScheduled: (() => ScheduleEntry[]) | null = null;
+  private onGuide: ((slug: string) => Promise<ShowGuide>) | null = null;
   private onMissingRepeats: (() => MissingRepeat[]) | null = null;
   private onResolve: ((folder: number, name: string) => string | null) | null = null;
   private onQueue: (() => QueueItem[]) | null = null;
@@ -265,6 +266,25 @@ export class MeterServer {
         const missing = this.onMissingRepeats ? this.onMissingRepeats() : [];
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ scheduled, missing, now: Date.now() }));
+      } else if (url === '/guide') {
+        // The guide of a show somebody picked on this page (`?show=<slug>`),
+        // which need not be the one on air.
+        const slug = new URL(req.url ?? '/', 'http://localhost').searchParams.get('show') ?? '';
+        if (!this.onGuide || !slug) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        this.onGuide(slug)
+          .then((guide) => {
+            res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify(guide));
+          })
+          .catch((err: unknown) => {
+            this.log.warn(`guide of "${slug}" failed: ${(err as Error).message}`);
+            res.writeHead(500);
+            res.end();
+          });
       } else if (url === '/preview') {
         this.servePreview(req, res);
       } else {
@@ -545,6 +565,12 @@ export class MeterServer {
   /** Register the provider for the `/folders` dropdown listing. */
   onListFolders(fn: () => FolderEntry[]): void {
     this.onFolders = fn;
+  }
+
+  /** Register the provider for `/guide?show=<slug>` (blyxa's guide of a show
+   *  picked on a page, see `ListenerFeed.guideOfShow`). */
+  onShowGuide(fn: (slug: string) => Promise<ShowGuide>): void {
+    this.onGuide = fn;
   }
 
   /** Register the provider for the `/scheduled` upcoming-files listing. */
@@ -1198,6 +1224,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  .gdq li{padding:8px 12px;border-radius:8px;background:var(--raised)}
  .gdq li.asked{background:transparent;color:var(--muted)}
  .gdq .ok{color:var(--ok);font-weight:700}
+ .gdpick{min-height:44px;margin-left:auto;max-width:14em}
  .gdpl{display:flex;flex-direction:column;gap:8px}
  .gdplhead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
  .gdplhead h3{margin:0;color:var(--muted);font-size:.875rem;font-weight:600}
@@ -1391,6 +1418,7 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
   <div class="lishead">
    <h2><button class="qt" id="gdTitle" aria-expanded="true" aria-controls="gdBody" title="ein-/ausklappen">Sendung</button></h2>
    <span class="lisshow" id="gdShow"></span>
+   <select id="gdPick" class="gdpick" aria-label="Meine Sendung" style="display:none"></select>
   </div>
   <p class="hintline lisstate" id="gdState" style="display:none"></p>
   <div class="gdbody" id="gdBody" style="display:none">
@@ -1542,6 +1570,13 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
      zuletzt gelesene Plan sagt.</li>
     </ul>
     <h4>Sendung</h4>
+    <p><b>Meine Sendung</b> (Auswahl im Kopf dieses Felds): Ordner, die einer
+    Sendung gehören, stehen nur in der Ordnerleiste, während die Sendung läuft
+    oder in den nächsten 30 Minuten beginnt. Wer früher vorbereiten will, wählt
+    hier seine Sendung: dann sind ihr Ordner, ihr Ablauf und ihre Playlist zu
+    sehen. Das gilt nur für dieses Gerät und ändert nichts an der Sendung –
+    was läuft und was aufgenommen wird, bestimmt der Sendeplan.
+    „Alle Sendungen“ zeigt alle Ordner.</p>
     <p>Oben rechts steht, welche Sendung laut Sendeplan gerade läuft. Ist die
     Ausgabe in <span class="bxname">blyxa</span> vorbereitet, steht darunter ihr Ablauf:</p>
     <ul>
@@ -2152,14 +2187,9 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   const fl=(d.folders||[]).map(f=>typeof f==='string'?{label:f,icon:'📁'}:f);
   folders=fl;
   folderLabels=fl.map(f=>f.label);
-  folderList.innerHTML='';
-  // One tab per configured dir, right above the listing — no nested select.
-  // With a single folder there's nothing to pick, so the row stays empty
-  // (and collapses via :empty).
-  if(fl.length>1)fl.forEach((f,i)=>{const b=document.createElement('button');
-   b.className='fbtn';b.dataset.i=i;b.textContent=(f.icon||'📁')+' '+f.label;
-   b.onclick=()=>selectFolder(i);folderList.appendChild(b);});
   if(folder>=fl.length)folder=0;
+  renderPick();
+  folderKey=null;renderFolderTabs(true);
   // A fresh page resumes where the first folder was left, too.
   if(!subPath&&fl.length)subPath=restoreSub(folder);
   // Nothing to browse (file player off) -> nothing to pre-listen to either.
@@ -2169,11 +2199,30 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   renderTiles();
   loadFiles();
  }).catch(()=>{loadFiles();});}
+ // One tab per folder shown, right above the listing — no nested select.
+ // With a single folder there's nothing to pick, so the row stays empty
+ // (and collapses via :empty). A show's folder (show: in the config) is
+ // shown while its show is on air or due within 30 minutes, or when this
+ // browser picked it ("Meine Sendung"); the others stay out of the way.
+ // Rebuilt only when what is shown changes; a folder that goes away while it
+ // is open hands over to the first one shown (playback is not touched).
+ let folderKey=null;
+ function shownFolders(){const out=[];folders.forEach((f,i)=>{if(folderShown(f))out.push(i);});return out;}
+ function renderFolderTabs(loading){
+  const vis=shownFolders(),key=vis.join(',');
+  if(key===folderKey)return;folderKey=key;
+  folderList.innerHTML='';
+  if(vis.length>1)vis.forEach(i=>{const f=folders[i],b=document.createElement('button');
+   b.className='fbtn';b.dataset.i=i;b.textContent=(f.icon||'📁')+' '+f.label;
+   b.onclick=()=>selectFolder(i);folderList.appendChild(b);});
+  if(vis.length&&vis.indexOf(folder)<0){
+   if(loading){folder=vis[0];subPath='';}else selectFolder(vis[0]);}
+  if(!loading){markFolderActive();renderTiles();}}
  // Welcome screen: the same sources as the tab row, as big one-click tiles.
  function renderTiles(){
   tiles.innerHTML='';
   if(!folders.length){tiles.innerHTML='<div class="sub">keine Ordner konfiguriert</div>';return;}
-  folders.forEach((f,i)=>{const t=document.createElement('button');
+  folders.forEach((f,i)=>{if(!folderShown(f))return;const t=document.createElement('button');
    t.className='tile'+(i===folder?' on':'');t.dataset.i=i;
    t.innerHTML='<span class="ic">'+esc(f.icon||'📁')+'</span><span class="nm">'+esc(f.label)+'</span>';
    t.onclick=()=>{welcome.style.display='none';selectFolder(i);};
@@ -2665,21 +2714,21 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
  const wdFmt=mkFmt({weekday:'short'});
  const prog={box:$('prog'),now:$('progNow'),left:$('progLeft'),next:$('progNext'),note:$('progNote')};
  let progStatus=null;
- function setProgramme(p){progStatus=p;renderProg();}
+ function setProgramme(p){progStatus=p;renderProg();renderFolderTabs();}
  function renderProg(){
   const v=SB.programme(progStatus,airNow(),ms=>hmFmt.format(ms),ms=>wdFmt.format(ms));
   show(prog.box,!!v);if(!v)return;
   put(prog.now,v.now+(v.episode?' · „'+v.episode+'“':''));
   put(prog.left,v.left);put(prog.next,v.next);put(prog.note,v.note);
   show(prog.left,!!v.left);show(prog.next,!!v.next);show(prog.note,!!v.note);}
- setInterval(renderProg,1000);
+ setInterval(()=>{renderProg();renderFolderTabs();},1000);
  let lisStatus=null,lisOpen=sget('sb.lisOpen')==='1';
  let lisSeen=new Set((()=>{try{return JSON.parse(sget('sb.lisSeen')||'[]');}catch(e){return [];}})());
  const bxName=()=>(lisStatus&&lisStatus.name)||'blyxa';
  function setListeners(st){lisStatus=st;
   document.body.classList.toggle('listeners',!!st);
   document.querySelectorAll('.bxname').forEach(e=>put(e,bxName()));
-  renderListeners();renderGuide();}
+  renderListeners();renderFolderTabs();renderGuide();if(!pickGuide)refreshPick();}
  function renderListeners(){const st=lisStatus;
   show(lis.box,!!st);if(!st)return;
   const cs=st.comments||[],sh=st.show;
@@ -2714,13 +2763,17 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
  // that get asked whatever happens. Read-only. The sections are rebuilt only
  // when blyxa's guide changes, and an open one stays open.
  const gd={box:$('guidebox'),title:$('gdTitle'),show:$('gdShow'),state:$('gdState'),
-  body:$('gdBody'),ep:$('gdEp'),parts:$('gdParts'),pl:$('gdPl'),plTake:$('gdPlTake'),
+  body:$('gdBody'),ep:$('gdEp'),parts:$('gdParts'),pick:$('gdPick'),pl:$('gdPl'),plTake:$('gdPlTake'),
   plNote:$('gdPlNote'),plList:$('gdPlList')};
  let gdOpen=sget('sb.gdOpen')!=='0',gdKey='';
- function renderGuide(){const st=lisStatus,sh=st&&st.show;
-  show(gd.box,!!sh);if(!sh)return;
-  put(gd.show,sh.name+(sh.startMs&&sh.endMs?' · '+hmFmt.format(sh.startMs)+'–'+hmFmt.format(sh.endMs):''));
-  const ep=st.episode||null,g=st.guide;
+ function renderGuide(){const v=guideView(),sh=v&&v.show;
+  show(gd.box,!!lisStatus&&(!!sh||showFolders().length>0));if(!lisStatus)return;
+  if(!sh){put(gd.show,'');gdKey='';show(gd.body,false);
+   put(gd.state,'Laut Sendeplan läuft gerade keine Sendung – rechts lässt sich eine wählen');
+   show(gd.state,true);gd.state.classList.remove('warn');return;}
+  const day=v.picked&&sh.startMs&&dayFmt.format(sh.startMs)!==dayFmt.format(airNow())?wdFmt.format(sh.startMs)+' ':'';
+  put(gd.show,sh.name+(sh.startMs&&sh.endMs?' · '+day+hmFmt.format(sh.startMs)+'–'+hmFmt.format(sh.endMs):''));
+  const ep=v.episode||null,g=v.guide;
   const words=g==='pending'?'Lade den Ablauf aus '+bxName()+' …'
    :g==='none'?'Für diese Sendung ist in '+bxName()+' kein Ablauf vorbereitet'
    :g==='unavailable'?(ep?'Stand von vorhin – '+bxName()+' liefert den Ablauf gerade nicht':'Der Ablauf aus '+bxName()+' ist nicht abrufbar'):'';
@@ -2767,6 +2820,45 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
    return '<li class="'+(t.state==='ready'?'ready':bad?'bad':'')+'"><span class="pt">'
     +esc((t.artist?t.artist+' – ':'')+t.title)+'</span><span class="ps">'+(bad?'⚠ ':t.state==='ready'?'✓ ':'')
     +esc(PL_WORDS[t.state]||t.state)+'</span>'+(bad&&t.file?'<span class="pf">'+esc(t.file)+'</span>':'')+'</li>';}).join('');}
+ // "Meine Sendung": which show this browser works on. '' follows the plan,
+ // '*' shows every show's folder, a slug that show's folder and its guide
+ // and playlist (fetched from the box, /guide) — to prepare before the slot.
+ // A view, remembered per browser: what plays and what is recorded still
+ // follow the plan, and the listener feedback stays the show's on air.
+ let myShow=sget('sb.myShow')||'',pickGuide=null;
+ const showFolders=()=>folders.filter(f=>f.show);
+ const pickedSlug=()=>myShow&&myShow!=='*'?myShow:'';
+ function onAirSlugs(){const out=new Set(),p=progStatus,sh=lisStatus&&lisStatus.show;
+  if(p&&p.now&&!p.now.repeat)out.add(p.now.slug);
+  if(p&&p.next&&!p.next.repeat&&p.next.startMs-airNow()<=30*60e3)out.add(p.next.slug);
+  if(sh)out.add(sh.slug);
+  return out;}
+ function folderShown(f){
+  if(!f.show||myShow==='*'||f.show===myShow)return true;
+  // Without blyxa there is no plan to go by: every folder.
+  if(!progStatus&&!lisStatus)return true;
+  return onAirSlugs().has(f.show);}
+ function guideView(){const st=lisStatus;if(!st)return null;
+  const p=pickedSlug();
+  if(p&&!(st.show&&st.show.slug===p)){
+   if(pickGuide&&pickGuide.show&&pickGuide.show.slug===p)return {show:pickGuide.show,episode:pickGuide.episode,guide:pickGuide.guide,picked:true};
+   const f=folders.find(x=>x.show===p);
+   return {show:{slug:p,name:f?f.label:p,startMs:null,endMs:null},episode:null,guide:'pending',picked:true};}
+  return st.show?{show:st.show,episode:st.episode,guide:st.guide}:null;}
+ function renderPick(){const sf=showFolders();
+  if(myShow&&myShow!=='*'&&!sf.some(f=>f.show===myShow))myShow='';
+  show(gd.pick,sf.length>0);
+  gd.pick.innerHTML='<option value="">Sendung laut Sendeplan</option>'
+   +sf.map(f=>'<option value="'+esc(f.show)+'">'+esc(f.label)+'</option>').join('')
+   +'<option value="*">Alle Sendungen</option>';
+  gd.pick.value=myShow;}
+ function refreshPick(){const p=pickedSlug();
+  if(!p||!lisStatus||(lisStatus.show&&lisStatus.show.slug===p))return;
+  fetch(withK('guide?show='+encodeURIComponent(p))).then(r=>r.ok?r.json():null).then(d=>{
+   if(!d||pickedSlug()!==p)return;pickGuide=d;renderGuide();}).catch(()=>{});}
+ gd.pick.onchange=()=>{myShow=gd.pick.value||'';sset('sb.myShow',myShow);pickGuide=null;
+  renderFolderTabs();renderGuide();refreshPick();};
+ setInterval(refreshPick,30000);
  gd.plTake.onclick=()=>{if(!plReady.length)return;
   send({type:'queueAdd',value:{items:plReady.map(t=>({folder:t.folder,name:t.file}))}});};
  gd.title.onclick=()=>{gdOpen=!gdOpen;sset('sb.gdOpen',gdOpen?'1':'0');renderGuide();};

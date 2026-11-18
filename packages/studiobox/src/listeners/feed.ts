@@ -102,6 +102,15 @@ export interface ListenerStatus {
   updatedMs: number | null;
 }
 
+/** The guide of a show picked on a page (`guideOfShow`), which need not be the
+ *  one on air: its airing on now or next (`startMs`/`endMs` null without
+ *  one within a day and a half), its episode and the guide's state. */
+export interface ShowGuide {
+  show: ListenerShow;
+  episode: EpisodeGuide | null;
+  guide: GuideState;
+}
+
 /** The part of a socket.io client this uses. */
 export interface SocketLike {
   on(event: string, fn: (...args: never[]) => void): unknown;
@@ -170,6 +179,10 @@ const GUIDE_MAX_AGE_MS = 5 * 60_000;
 /** …and after a change event that may concern it, if older than this (hearts
  *  arrive as edits too, and must not refetch the guide one by one). */
 const GUIDE_MIN_AGE_MS = 10_000;
+/** A picked show's guide is fetched again after this (or after an edit). */
+const PICKED_MAX_AGE_MS = 15_000;
+/** How far ahead a picked show's airing is looked for. */
+const PICKED_HORIZON_MS = 36 * 3_600_000;
 /** Back-off when blyxa refuses the socket handshake. */
 const SOCKET_RETRY_MS = [5_000, 15_000, 60_000];
 
@@ -245,6 +258,8 @@ export class ListenerFeed {
   private guideDocs = new Map<string, GuideDocs>();
   /** A check of the playlist's files is running. */
   private checkingTracks = false;
+  /** Guides of picked shows, per slug, with when they were asked for. */
+  private picked = new Map<string, { at: number; result: Promise<ShowGuide> }>();
   private lastSent = '';
   private socket: SocketLike | null = null;
   private socketRetry = 0;
@@ -488,6 +503,7 @@ export class ListenerFeed {
       if (!aspects || aspects.some((a) => a !== 'status')) {
         this.rulesStale = true;
         this.guideStale = true;
+        this.picked.clear();
       }
       // An edit of the episode on air is shown at once.
       if (n && (n as { id?: unknown }).id === this.state.episode?.id) this.guideAt = 0;
@@ -498,6 +514,7 @@ export class ListenerFeed {
     socket.on('relation:changed', ((n: { fromElementId?: unknown }) => {
       this.rulesStale = true;
       this.guideStale = true;
+      this.picked.clear();
       if (n?.fromElementId === undefined || n.fromElementId === this.state.episode?.id) {
         this.guideAt = 0;
       }
@@ -631,7 +648,8 @@ export class ListenerFeed {
       // blyxa is away: the guide prepared while it was there, if any.
       const show = this.state.show;
       if (show && !this.state.episode) {
-        const cached = await this.cachedGuide(show);
+        const slot = this.slot && this.slot.slug === show.slug ? this.slot : null;
+        const cached = await this.cachedGuide(show.slug, slot);
         if (cached && this.state.show === show && !this.state.episode) {
           this.update({ episode: cached, guide: 'unavailable' });
         }
@@ -683,27 +701,10 @@ export class ListenerFeed {
     const current = () =>
       this.state.show?.slug === show.slug && this.state.show.startMs === show.startMs;
     try {
-      const doc = await this.session.get(`${this.base}/episodes`);
-      const rows = parseEpisodes(doc);
-      this.episodes = rows;
-      this.episodesDoc = doc;
-      this.episodesAt = Date.now();
-      // Only the guides of the episodes blyxa still serves are kept.
-      const ids = new Set(rows.map((r) => r.id));
-      for (const id of [...this.guideDocs.keys()]) if (!ids.has(id)) this.guideDocs.delete(id);
+      this.setEpisodes(await this.session.get(`${this.base}/episodes`));
       const slot = this.slot && this.slot.slug === show.slug ? this.slot : null;
-      const ep = pickEpisode(rows, show.slug, slot, this.opts.clock());
-      let guide: EpisodeGuide | null = null;
-      if (ep) {
-        const q = `?episode=${encodeURIComponent(ep.id)}`;
-        const [topics, questions, tracks] = await Promise.all([
-          this.session.get(`${this.base}/episode-topics${q}`),
-          this.session.get(`${this.base}/episode-questions${q}`),
-          this.fetchTracks(ep.id, q),
-        ]);
-        this.guideDocs.set(ep.id, { topics, questions, tracks });
-        guide = buildGuide(ep, topics, questions, await this.checkedTracks(tracks, ep.slug));
-      }
+      const ep = pickEpisode(this.episodes, show.slug, slot, this.opts.clock());
+      const guide = ep ? await this.loadGuide(ep) : null;
       this.saveCache();
       this.guideWarned = false;
       this.guideRetryAt = 0;
@@ -721,7 +722,8 @@ export class ListenerFeed {
       if (!current()) return;
       // Nothing shown yet for this broadcast: what blyxa served before, if
       // the cache has it.
-      const cached = this.state.episode ? null : await this.cachedGuide(show);
+      const slot = this.slot && this.slot.slug === show.slug ? this.slot : null;
+      const cached = this.state.episode ? null : await this.cachedGuide(show.slug, slot);
       if (current()) this.update({ ...(cached ? { episode: cached } : {}), guide: 'unavailable' });
     }
   }
@@ -748,10 +750,84 @@ export class ListenerFeed {
     return checkTracks(parseTracks(doc), slug, this.opts.files ?? null);
   }
 
-  /** The guide of the episode on air from the exports kept last, or null. */
-  private async cachedGuide(show: ListenerShow): Promise<EpisodeGuide | null> {
-    const slot = this.slot && this.slot.slug === show.slug ? this.slot : null;
-    const ep = pickEpisode(this.episodes, show.slug, slot, this.opts.clock());
+  /** The `episodes` export as read: kept, and only the guides of the
+   *  episodes blyxa still serves with it. */
+  private setEpisodes(doc: unknown): void {
+    const rows = parseEpisodes(doc);
+    this.episodes = rows;
+    this.episodesDoc = doc;
+    this.episodesAt = Date.now();
+    const ids = new Set(rows.map((r) => r.id));
+    for (const id of [...this.guideDocs.keys()]) if (!ids.has(id)) this.guideDocs.delete(id);
+  }
+
+  /** An episode's topics, questions and playlist from blyxa, kept for the
+   *  cache. Throws when blyxa fails on the topics or questions. */
+  private async loadGuide(ep: EpisodeRow): Promise<EpisodeGuide> {
+    const q = `?episode=${encodeURIComponent(ep.id)}`;
+    const [topics, questions, tracks] = await Promise.all([
+      this.session.get(`${this.base}/episode-topics${q}`),
+      this.session.get(`${this.base}/episode-questions${q}`),
+      this.fetchTracks(ep.id, q),
+    ]);
+    this.guideDocs.set(ep.id, { topics, questions, tracks });
+    return buildGuide(ep, topics, questions, await this.checkedTracks(tracks, ep.slug));
+  }
+
+  /**
+   * The guide of the show `slug` for a page that picked it — to prepare a
+   * show before its slot, or to look at another one. The show on air is
+   * answered from what is pushed anyway; another one is fetched (at most
+   * every 15 s, sooner after an edit in blyxa) for its airing on now or
+   * next, and comes from the cache while blyxa is away. Never throws.
+   */
+  guideOfShow(slug: string): Promise<ShowGuide> {
+    const on = this.state.show;
+    if (on && on.slug === slug) {
+      return Promise.resolve({ show: on, episode: this.state.episode, guide: this.state.guide });
+    }
+    const memo = this.picked.get(slug);
+    if (memo && Date.now() - memo.at < PICKED_MAX_AGE_MS) return memo.result;
+    // Slugs come from the page: a few are worth keeping, not any number.
+    if (this.picked.size > 20) this.picked.clear();
+    const result = this.loadPicked(slug);
+    this.picked.set(slug, { at: Date.now(), result });
+    return result;
+  }
+
+  private async loadPicked(slug: string): Promise<ShowGuide> {
+    const now = this.opts.clock();
+    // Its live airing on now, else the next one.
+    const airing =
+      airingsBetween(this.rules, now - 86_400_000, now + PICKED_HORIZON_MS)
+        .filter((a) => a.slug === slug && !a.isRepeat && a.endMs > now)
+        .sort((a, b) => a.startMs - b.startMs)[0] ?? null;
+    const show: ListenerShow = {
+      slug,
+      name: airing?.name ?? this.rules.find((r) => r.slug === slug)?.name ?? slug,
+      startMs: airing?.startMs ?? null,
+      endMs: airing?.endMs ?? null,
+    };
+    try {
+      if (Date.now() - this.episodesAt > GUIDE_MIN_AGE_MS) {
+        this.setEpisodes(await this.session.get(`${this.base}/episodes`));
+      }
+      const ep = pickEpisode(this.episodes, slug, airing, now);
+      const episode = ep ? await this.loadGuide(ep) : null;
+      this.saveCache();
+      return { show, episode, guide: episode ? 'ok' : 'none' };
+    } catch {
+      this.picked.delete(slug);
+      return { show, episode: await this.cachedGuide(slug, airing), guide: 'unavailable' };
+    }
+  }
+
+  /** The guide of a show's episode from the exports kept last, or null. */
+  private async cachedGuide(
+    slug: string,
+    slot: { startMs: number; endMs: number } | null
+  ): Promise<EpisodeGuide | null> {
+    const ep = pickEpisode(this.episodes, slug, slot, this.opts.clock());
     const docs = ep ? this.guideDocs.get(ep.id) : undefined;
     if (!ep || !docs) return null;
     const tracks = await this.checkedTracks(docs.tracks, ep.slug);
@@ -780,9 +856,7 @@ export class ListenerFeed {
     if (t - this.episodesAt <= GUIDE_MAX_AGE_MS || t < this.guideRetryAt) return;
     this.episodesAt = t;
     try {
-      const doc = await this.session.get(`${this.base}/episodes`);
-      this.episodes = parseEpisodes(doc);
-      this.episodesDoc = doc;
+      this.setEpisodes(await this.session.get(`${this.base}/episodes`));
       this.saveCache();
     } catch {
       // A blyxa without the export: the recording is named by its show alone.

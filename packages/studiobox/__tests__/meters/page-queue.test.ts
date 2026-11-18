@@ -171,7 +171,9 @@ function boot(
   search = '',
   connectBody: unknown = { enabled: true, pinned: true, links: [] },
   page: 'desk' | 'einstellungen' | 'einmessen' = 'desk',
-  healthPort = ''
+  healthPort = '',
+  /** What `/guide?show=…` answers (a picked show's guide). */
+  guide: unknown = null
 ) {
   const els: Record<string, El> = {};
   const byId = (id: string) => (els[id] ??= new El());
@@ -232,6 +234,7 @@ function boot(
         return Promise.resolve({ files: listings[`${folder}/${sub}`] ?? [], now: Date.now() });
       }
       if (url.startsWith('connect')) return Promise.resolve(connectBody);
+      if (url.startsWith('guide')) return Promise.resolve(guide);
       return Promise.resolve({ scheduled: [], now: Date.now() });
     };
     return Promise.resolve({ ok: true, json });
@@ -2417,5 +2420,148 @@ describe('meters page — Sendung (the episode guide from blyxa)', () => {
     );
     expect(p.byId('gdState').has('warn')).toBe(true);
     expect(p.byId('gdParts').innerHTML).toContain('Was ist Erfolg?');
+  });
+});
+
+describe('meters page — Meine Sendung (the folders of the shows)', () => {
+  const SHOW_FOLDERS = [
+    { label: 'Jingles', icon: '🔔' },
+    { label: 'Frau Korn', icon: '🎵', show: 'frau-korn' },
+    { label: 'Tu was du willst', icon: '🎵', show: 'tu-was-du-willst' },
+  ];
+  const tabs = (p: ReturnType<typeof boot>) =>
+    p.byId('folderList').children.map((b) => b.textContent);
+  const airing = (slug: string, startMs: number, endMs: number) => ({
+    slug,
+    name: slug,
+    caption: '',
+    startMs,
+    endMs,
+    repeat: false,
+  });
+  const programme = (now: unknown, next: unknown = null) => ({
+    type: 'programme',
+    programme: { state: 'ok', now, next, episodeTitle: null, rulesAt: 1 },
+  });
+  const listeners = (show: unknown = null) => ({
+    type: 'listeners',
+    status: {
+      name: 'zappa',
+      show,
+      pinned: false,
+      hearts: 0,
+      comments: [],
+      episode: null,
+      guide: show ? 'none' : 'pending',
+      state: 'ok',
+      updatedMs: 1,
+    },
+  });
+
+  it('shows every folder on a box without blyxa', async () => {
+    const p = boot(LISTINGS, SHOW_FOLDERS);
+    await p.flush();
+    expect(tabs(p)).toEqual(['🔔 Jingles', '🎵 Frau Korn', '🎵 Tu was du willst']);
+  });
+
+  it("shows a show's folder while it is on air or due within 30 minutes", async () => {
+    const p = boot(LISTINGS, SHOW_FOLDERS);
+    await p.flush();
+    const t = Date.now();
+    p.push(programme(airing('frau-korn', t - 600_000, t + 3_000_000)));
+    expect(tabs(p)).toEqual(['🔔 Jingles', '🎵 Frau Korn']);
+    // Nothing on, Tu was du willst in two hours: only the shared folders.
+    p.push(programme(null, airing('tu-was-du-willst', t + 7_200_000, t + 10_800_000)));
+    expect(tabs(p)).toEqual([]); // a single folder needs no tab row
+    p.push(programme(null, airing('tu-was-du-willst', t + 1_200_000, t + 4_800_000)));
+    expect(tabs(p)).toEqual(['🔔 Jingles', '🎵 Tu was du willst']);
+  });
+
+  it('leaves a folder that went away for the first one shown', async () => {
+    const p = boot(LISTINGS, SHOW_FOLDERS);
+    await p.flush();
+    const t = Date.now();
+    p.push(programme(airing('frau-korn', t - 600_000, t + 3_000_000)));
+    p.byId('folderList').children[1].click();
+    await p.flush();
+    expect(p.fetched.filter((u) => u.startsWith('files?folder=1')).length).toBeGreaterThan(0);
+    const before = p.fetched.length;
+    p.push(programme(null));
+    await p.flush();
+    expect(p.fetched.slice(before).some((u) => u.startsWith('files?folder=0'))).toBe(true);
+  });
+
+  it('picks a show for this browser: its folder, its guide and its playlist', async () => {
+    const t = Date.now();
+    const guide = {
+      show: {
+        slug: 'tu-was-du-willst',
+        name: 'Tu was du willst',
+        startMs: t + 7_200_000,
+        endMs: t + 10_800_000,
+      },
+      guide: 'ok',
+      episode: {
+        id: 'ep9',
+        title: 'Folge 9',
+        airMs: t + 7_200_000,
+        status: 'entwurf',
+        opening: '',
+        closing: '',
+        topics: [],
+        questions: [],
+        tracks: [
+          { id: 'l1', artist: 'A', title: 'Eins', file: 'a.flac', folder: 2, state: 'ready' },
+        ],
+      },
+    };
+    const p = boot(LISTINGS, SHOW_FOLDERS, '', undefined, 'desk', '', guide);
+    await p.flush();
+    p.push(programme(null));
+    p.push(listeners());
+    // Nothing on air, but there are shows to pick: the panel offers them.
+    expect(p.byId('guidebox').style.display).toBe('');
+    expect(p.byId('gdPick').style.display).toBe('');
+    expect(p.byId('gdPick').innerHTML).toBe(
+      '<option value="">Sendung laut Sendeplan</option>' +
+        '<option value="frau-korn">Frau Korn</option>' +
+        '<option value="tu-was-du-willst">Tu was du willst</option>' +
+        '<option value="*">Alle Sendungen</option>'
+    );
+    expect(p.byId('gdState').textContent).toBe(
+      'Laut Sendeplan läuft gerade keine Sendung – rechts lässt sich eine wählen'
+    );
+    expect(tabs(p)).toEqual([]);
+    const before = p.sent.length;
+    const pick = p.byId('gdPick') as unknown as { value: string; onchange: () => void };
+    pick.value = 'tu-was-du-willst';
+    pick.onchange();
+    expect(tabs(p)).toEqual(['🔔 Jingles', '🎵 Tu was du willst']);
+    await p.flush();
+    expect(p.fetched).toContain('guide?show=tu-was-du-willst');
+    expect(p.byId('gdShow').textContent).toMatch(/^Tu was du willst · /);
+    expect(p.byId('gdEp').textContent).toBe('Folge 9');
+    expect(p.byId('gdPlList').innerHTML).toContain('A – Eins');
+    // A view: nothing goes to the box.
+    expect(p.sent.slice(before)).toEqual([]);
+    // "Alle Sendungen" shows every folder, and no guide of its own.
+    pick.value = '*';
+    pick.onchange();
+    expect(tabs(p)).toEqual(['🔔 Jingles', '🎵 Frau Korn', '🎵 Tu was du willst']);
+  });
+
+  it('shows the pushed guide when the picked show is the one on air', async () => {
+    const p = boot(LISTINGS, SHOW_FOLDERS);
+    await p.flush();
+    const pick = p.byId('gdPick') as unknown as { value: string; onchange: () => void };
+    pick.value = 'frau-korn';
+    pick.onchange();
+    const t = Date.now();
+    p.push(listeners({ slug: 'frau-korn', name: 'Frau Korn', startMs: t, endMs: t + 3_600_000 }));
+    await p.flush();
+    expect(p.fetched.some((u) => u.startsWith('guide'))).toBe(false);
+    expect(p.byId('gdState').textContent).toBe(
+      'Für diese Sendung ist in zappa kein Ablauf vorbereitet'
+    );
   });
 });

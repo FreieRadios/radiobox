@@ -545,6 +545,23 @@ guide and playlist of the show on air (`guide: unavailable`). Tests:
 `playlist.test.ts`, the playlist cases in `feed.test.ts`, the Sendung block
 in `page-queue.test.ts`.
 
+**Meine Sendung** (2026-11-18) — a show's folder (`dirs[].show`; `/folders`
+carries `show`) is on the tab row and the welcome tiles only while its show
+is on air (live, from the `programme` push, or the pinned/listeners show) or
+starts within 30 min; folders without `show` always are, and without blyxa
+every folder is. A folder that goes away while open hands over to the first
+one shown (playback untouched). The Sendung panel's select (`#gdPick`,
+shown when there are show folders; the panel then stays visible with
+nothing on air) picks per browser (`sb.myShow`): `''` the plan, a slug
+that show's folder plus its guide and playlist from `/guide?show=<slug>`
+(operator token; `ListenerFeed.guideOfShow`: the show on air from the
+pushed status, another one fetched for its live airing on now or next
+within 36 h, memoized 15 s and cleared by a blyxa edit, from the cache
+while blyxa is away; refreshed by the page every 30 s), `'*'` every folder.
+A view only: no login (the box knows roles, not people), no effect on what
+plays, is recorded or which feedback is shown. Tests: the Meine Sendung
+block in `page-queue.test.ts`, `guideOfShow` in `feed.test.ts`.
+
 **Logo**: `meters.logo` (svg/png/webp/jpg next to the config, checked at
 load) replaces the word "studiobox" in the header of the page and the
 spectator view (`brandHtml`, `__BRAND__` in `PAGE`, `<h1 id="brand">` in

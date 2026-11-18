@@ -362,6 +362,7 @@ export class Pipeline {
       this.blyxa = feed;
       this.meters?.onListListeners(() => feed.status());
       this.meters?.onListProgramme(() => feed.programmeStatus());
+      this.meters?.onShowGuide((slug) => feed.guideOfShow(slug));
     }
     this.publish = buildPublish(cfg.publish, makeLog('publish'), {
       onChange: (jobs) => this.meters?.broadcastPublish(jobs),

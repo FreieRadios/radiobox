@@ -292,6 +292,7 @@ describe('MeterServer — views and what each role gets', () => {
       '/files?folder=0',
       '/scheduled',
       '/preview?folder=0&name=a.mp3',
+      '/guide?show=frau-korn',
     ]) {
       expect((await get(port, url)).status).toBe(403);
       expect((await get(port, url + (url.includes('?') ? '&' : '?') + 'k=G')).status).toBe(403);
@@ -301,6 +302,8 @@ describe('MeterServer — views and what each role gets', () => {
     expect((await get(port, '/scheduled?k=H')).status).toBe(200);
     // Allowed through the gate; the (stub) resolver then finds no such file.
     expect((await get(port, '/preview?folder=0&name=a.mp3&k=H')).status).toBe(404);
+    // No blyxa on this box: no guide of a picked show.
+    expect((await get(port, '/guide?show=frau-korn&k=H')).status).toBe(404);
   });
 
   it('sends each role its cut of the snapshot, and the play list to operators only', async () => {

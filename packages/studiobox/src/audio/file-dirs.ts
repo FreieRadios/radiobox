@@ -10,6 +10,9 @@ export interface FolderEntry {
   label: string;
   /** Emoji shown in the ⋮ menu and on the welcome tiles. */
   icon: string;
+  /** The show (blyxa slug) whose folder this is: the page shows it while
+   *  that show is on air or picked (`filePlayer.dirs[].show`). */
+  show?: string;
 }
 
 /** One row of a folder listing served to the meters page. */
@@ -106,7 +109,11 @@ export class FileDirs {
    *  UI shows for it in the ⋮ menu and on the welcome tiles; the streams, if
    *  any, as one more folder at the end. */
   folders(): FolderEntry[] {
-    const out = this.dirs.map((d) => ({ label: d.label, icon: d.icon || '📁' }));
+    const out: FolderEntry[] = this.dirs.map((d) => ({
+      label: d.label,
+      icon: d.icon || '📁',
+      ...(d.show ? { show: d.show } : {}),
+    }));
     if (this.streams.length) out.push({ ...STREAMS_FOLDER });
     return out;
   }
