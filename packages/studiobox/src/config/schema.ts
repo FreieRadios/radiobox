@@ -375,6 +375,9 @@ export interface FilePlayerDir {
   /** Files from this folder carry no third-party music (the show's own
    *  jingles): they stay in the music-free export. Off by default. */
   musicFree?: boolean;
+  /** This folder is the show's (its slug in blyxa, e.g. `frau-korn`): the
+   *  paths of an episode's playlist are relative to it. One folder per show. */
+  show?: string;
 }
 
 /** Scheduled auto-play by filename timestamp. Files named `*YYYYMMDD-HHMMSS*`

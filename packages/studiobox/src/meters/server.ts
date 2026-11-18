@@ -1198,6 +1198,16 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
  .gdq li{padding:8px 12px;border-radius:8px;background:var(--raised)}
  .gdq li.asked{background:transparent;color:var(--muted)}
  .gdq .ok{color:var(--ok);font-weight:700}
+ .gdpl{display:flex;flex-direction:column;gap:8px}
+ .gdplhead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+ .gdplhead h3{margin:0;color:var(--muted);font-size:.875rem;font-weight:600}
+ .gdpltracks{margin:0;padding-left:24px;display:flex;flex-direction:column;gap:4px}
+ .gdpltracks li{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
+ .gdpltracks .pt{flex:1 1 auto}
+ .gdpltracks .ps{color:var(--muted);font-size:.875rem}
+ .gdpltracks .pf{flex-basis:100%;color:var(--muted);font-size:.875rem;overflow-wrap:anywhere}
+ .gdpltracks li.ready .ps{color:var(--ok)}
+ .gdpltracks li.bad .ps{color:var(--warn);font-weight:600}
  .gdmd{line-height:1.5}
  .gdmd p{margin:4px 0}
  .gdmd h4{margin:12px 0 4px;font-size:1rem}
@@ -1386,6 +1396,11 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
   <div class="gdbody" id="gdBody" style="display:none">
    <p class="gdep" id="gdEp"></p>
    <div class="gdparts" id="gdParts"></div>
+   <div class="gdpl" id="gdPl" style="display:none">
+    <div class="gdplhead"><h3>Playlist</h3><button id="gdPlTake">Playlist übernehmen</button></div>
+    <p class="hintline lisstate" id="gdPlNote" style="display:none"></p>
+    <ol class="gdpltracks" id="gdPlList"></ol>
+   </div>
   </div>
  </section>
  <section class="panel lis" id="lisbox" style="display:none" aria-labelledby="lisTitle">
@@ -1535,6 +1550,12 @@ const PAGE = `<!doctype html><html lang="de"><head><meta charset="utf-8">
      Überleiten; die Notizen klappen auf.</li>
      <li><b>Pflichtfragen</b> – die Fragen, die auf jeden Fall gestellt werden.
      Ein <span class="k">✓</span> heißt: in <span class="bxname">blyxa</span> als gestellt markiert.</li>
+     <li><b>Playlist</b> – die Titel der Ausgabe in der geplanten Reihenfolge, jeweils
+     mit „bereit“ oder dem Grund, warum nicht (z. B. „Datei fehlt“: die Datei liegt
+     nicht im Ordner der Sendung auf dieser Box). Am besten vor der Sendung
+     nachsehen. <b>Playlist übernehmen</b> hängt die bereiten Titel an die
+     Warteschlange an; los geht es erst mit ▶ Start. Spätere Änderungen in
+     <span class="bxname">blyxa</span> ändern die Warteschlange nicht.</li>
      <li>Geändert wird der Ablauf in <span class="bxname">blyxa</span>, nicht hier; Änderungen erscheinen
      nach einigen Sekunden von selbst.</li>
     </ul>
@@ -2678,7 +2699,8 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
  // that get asked whatever happens. Read-only. The sections are rebuilt only
  // when blyxa's guide changes, and an open one stays open.
  const gd={box:$('guidebox'),title:$('gdTitle'),show:$('gdShow'),state:$('gdState'),
-  body:$('gdBody'),ep:$('gdEp'),parts:$('gdParts')};
+  body:$('gdBody'),ep:$('gdEp'),parts:$('gdParts'),pl:$('gdPl'),plTake:$('gdPlTake'),
+  plNote:$('gdPlNote'),plList:$('gdPlList')};
  let gdOpen=sget('sb.gdOpen')!=='0',gdKey='';
  function renderGuide(){const st=lisStatus,sh=st&&st.show;
   show(gd.box,!!sh);if(!sh)return;
@@ -2707,7 +2729,31 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   if(qs.length)h+='<h3>Pflichtfragen</h3><ul class="gdq">'+qs.map(q=>'<li'+(q.asked?' class="asked"':'')+'>'
    +(q.asked?'<span class="ok" aria-label="gestellt">✓</span> ':'')+esc(q.text)+'</li>').join('')+'</ul>';
   if(ep.closing)h+=fold('closing','<span class="tt">Abmoderation</span>',ep.closing);
-  gd.parts.innerHTML=h;}
+  gd.parts.innerHTML=h;
+  renderPlaylist(ep.tracks||[]);}
+ // The episode's playlist: each track with whether this box has its file, so
+ // a missing one is seen before the show. "Playlist übernehmen" appends the
+ // ready ones to the queue in blyxa's order — once, when pressed: an edit in
+ // blyxa later never reorders the queue. Starting stays the operator's ▶.
+ const PL_WORDS={ready:'bereit',nofile:'keine Datei geplant',nofolder:'kein Ordner für die Sendung',
+  invalid:'Pfad ungültig',missing:'Datei fehlt'};
+ let plReady=[];
+ function renderPlaylist(ts){
+  show(gd.pl,ts.length>0);
+  plReady=ts.filter(t=>t.state==='ready'&&t.folder!==null&&t.folder!==undefined);
+  gd.plTake.disabled=!plReady.length;
+  put(gd.plTake,'Playlist übernehmen'+(plReady.length&&plReady.length<ts.length?' ('+plReady.length+' von '+ts.length+')':''));
+  const bad=ts.filter(t=>t.state==='missing'||t.state==='invalid').length;
+  const nofolder=ts.some(t=>t.state==='nofolder');
+  const note=nofolder?'Für diese Sendung ist auf dieser Box kein Ordner eingerichtet – bitte die Technik fragen'
+   :bad?(bad===1?'1 Datei fehlt':bad+' Dateien fehlen')+' – sie werden beim Übernehmen übersprungen':'';
+  put(gd.plNote,note);show(gd.plNote,!!note);gd.plNote.classList.toggle('warn',!!note);
+  gd.plList.innerHTML=ts.map(t=>{const bad=t.state==='missing'||t.state==='invalid';
+   return '<li class="'+(t.state==='ready'?'ready':bad?'bad':'')+'"><span class="pt">'
+    +esc((t.artist?t.artist+' – ':'')+t.title)+'</span><span class="ps">'+(bad?'⚠ ':t.state==='ready'?'✓ ':'')
+    +esc(PL_WORDS[t.state]||t.state)+'</span>'+(bad&&t.file?'<span class="pf">'+esc(t.file)+'</span>':'')+'</li>';}).join('');}
+ gd.plTake.onclick=()=>{if(!plReady.length)return;
+  send({type:'queueAdd',value:{items:plReady.map(t=>({folder:t.folder,name:t.file}))}});};
  gd.title.onclick=()=>{gdOpen=!gdOpen;sset('sb.gdOpen',gdOpen?'1':'0');renderGuide();};
  // ---- Warteschlange / pending play list ----------------------------------
  // One panel, two lists: on air it mirrors the *server's* queue (the box is

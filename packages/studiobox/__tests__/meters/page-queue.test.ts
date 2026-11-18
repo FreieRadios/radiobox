@@ -2277,6 +2277,99 @@ describe('meters page — Sendung (the episode guide from blyxa)', () => {
     expect(p.byId('gdBody').style.display).toBe('none');
   });
 
+  const tracks = [
+    {
+      id: 'l1',
+      artist: 'Dota Kehr',
+      title: 'Zwei im Bus',
+      file: 'Musik/a.flac',
+      folder: 2,
+      state: 'ready',
+    },
+    {
+      id: 'l2',
+      artist: '',
+      title: 'Intro',
+      file: '2026-11/<i>.mp3',
+      folder: null,
+      state: 'missing',
+    },
+    { id: 'l3', artist: 'Provinz', title: 'Neonlicht', file: '', folder: null, state: 'nofile' },
+    {
+      id: 'l4',
+      artist: 'Stuzzi',
+      title: 'tagesanbruch',
+      file: 'Musik/b.flac',
+      folder: 2,
+      state: 'ready',
+    },
+  ];
+
+  it('lists the playlist with each track’s state, and says what is missing', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    p.push({ type: 'listeners', status: status({ episode: { ...episode, tracks } }) });
+    expect(p.byId('gdPl').style.display).toBe('');
+    const html = p.byId('gdPlList').innerHTML;
+    const order = ['Dota Kehr – Zwei im Bus', 'Intro', 'Provinz – Neonlicht', 'Stuzzi'];
+    expect(order.map((w) => html.indexOf(w))).toEqual(
+      [...order.map((w) => html.indexOf(w))].sort((a, b) => a - b)
+    );
+    expect(html).toContain(
+      '<li class="ready"><span class="pt">Dota Kehr – Zwei im Bus</span><span class="ps">✓ bereit</span></li>'
+    );
+    // A missing file names its path (escaped), so somebody can copy it in.
+    expect(html).toContain(
+      '<span class="ps">⚠ Datei fehlt</span><span class="pf">2026-11/&lt;i&gt;.mp3</span>'
+    );
+    expect(html).toContain('keine Datei geplant');
+    expect(p.byId('gdPlTake').textContent).toBe('Playlist übernehmen (2 von 4)');
+    expect(p.byId('gdPlNote').textContent).toBe(
+      '1 Datei fehlt – sie werden beim Übernehmen übersprungen'
+    );
+  });
+
+  it('takes the ready tracks into the queue in order, once, when pressed', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    const before = p.sent.length;
+    p.push({ type: 'listeners', status: status({ episode: { ...episode, tracks } }) });
+    // An edit in blyxa sends nothing by itself.
+    p.push({
+      type: 'listeners',
+      status: status({ episode: { ...episode, tracks: [tracks[3], tracks[0]] } }),
+    });
+    expect(p.sent.slice(before)).toEqual([]);
+    p.byId('gdPlTake').click();
+    expect(p.sent.slice(before)).toEqual([
+      {
+        type: 'queueAdd',
+        value: {
+          items: [
+            { folder: 2, name: 'Musik/b.flac' },
+            { folder: 2, name: 'Musik/a.flac' },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it('offers nothing to take when no track is ready, and hides an empty playlist', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    const none = tracks.map((t) => ({ ...t, folder: null, state: t.file ? 'nofolder' : 'nofile' }));
+    p.push({ type: 'listeners', status: status({ episode: { ...episode, tracks: none } }) });
+    expect(p.byId('gdPlTake').disabled).toBe(true);
+    expect(p.byId('gdPlNote').textContent).toBe(
+      'Für diese Sendung ist auf dieser Box kein Ordner eingerichtet – bitte die Technik fragen'
+    );
+    const before = p.sent.length;
+    p.byId('gdPlTake').click();
+    expect(p.sent.length).toBe(before);
+    p.push({ type: 'listeners', status: status({ episode: { ...episode, tracks: [] } }) });
+    expect(p.byId('gdPl').style.display).toBe('none');
+  });
+
   it('keeps the last guide when blyxa stops answering, and says so', async () => {
     const p = boot(LISTINGS);
     await p.flush();

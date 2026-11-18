@@ -1,4 +1,5 @@
 import { markdownToHtml } from './markdown';
+import { PlaylistTrack } from './playlist';
 
 /**
  * The episode on air and its conversation guide, from blyxa.
@@ -6,7 +7,8 @@ import { markdownToHtml } from './markdown';
  * blyxa serves the episodes of every show from yesterday to tomorrow
  * (`/exports/<app>/episodes`), each with the show's slug and its air date;
  * studiobox keeps the one that belongs to the slot it has on air. Its topics
- * and must-ask questions come from two more exports keyed by the episode's id.
+ * and must-ask questions come from two more exports keyed by the episode's id,
+ * its playlist from a third (`playlist.ts`).
  * The scripts and notes are markdown in blyxa and leave here as sanitized HTML.
  */
 
@@ -37,6 +39,8 @@ export interface EpisodeGuide {
   closing: string;
   topics: GuideTopic[];
   questions: GuideQuestion[];
+  /** The playlist in running order, each track with its state on this box. */
+  tracks: PlaylistTrack[];
 }
 
 /** One row of the `episodes` export. */
@@ -125,7 +129,12 @@ export function pickEpisode(
   return best;
 }
 
-export function buildGuide(ep: EpisodeRow, topics: unknown, questions: unknown): EpisodeGuide {
+export function buildGuide(
+  ep: EpisodeRow,
+  topics: unknown,
+  questions: unknown,
+  tracks: PlaylistTrack[] = []
+): EpisodeGuide {
   return {
     id: ep.id,
     title: ep.title,
@@ -144,5 +153,6 @@ export function buildGuide(ep: EpisodeRow, topics: unknown, questions: unknown):
     questions: rowsOf(questions)
       .filter((r) => str(r.text))
       .map((r) => ({ id: str(r.id), text: str(r.text), asked: r.asked === true })),
+    tracks,
   };
 }

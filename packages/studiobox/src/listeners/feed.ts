@@ -14,6 +14,7 @@ import {
 import { BlyxaConfig } from '../config/schema';
 import { Log } from '../util/log';
 import { EpisodeGuide, EpisodeRow, buildGuide, parseEpisodes, pickEpisode } from './episode';
+import { PlaylistFiles, checkTracks, parseTracks } from './playlist';
 import {
   ProgrammeStatus,
   liveAt,
@@ -35,9 +36,11 @@ import {
  * and writes nothing to blyxa.
  *
  * Alongside, the episode on air and its conversation guide (opening and
- * closing, topics, must-ask questions — see `episode.ts`), for the host. It
- * is fetched when the show changes, when blyxa announces an edit, and every
- * few minutes; a blyxa without those exports costs the feedback nothing.
+ * closing, topics, must-ask questions — see `episode.ts`) and its playlist
+ * (`playlist.ts`: each track checked against the show's folder on this box,
+ * again every 30 s), for the host. It is fetched when the show changes, when
+ * blyxa announces an edit, and every few minutes; a blyxa without those
+ * exports costs the feedback nothing.
  *
  * The programme — what is on now and what comes next, repeats included — is
  * expanded from the same schedule rules (`programme.ts`) and pushed to every
@@ -53,7 +56,9 @@ import {
  * (`blyxa.cacheFile`), so a box that starts without blyxa — or without any
  * network — still knows the programme: now and next, the show a recording
  * belongs to, and the repeats it has to play. The programme is then
- * `offline` with the cache's `rulesAt` until blyxa answers.
+ * `offline` with the cache's `rulesAt` until blyxa answers. The guides and
+ * playlists of those episodes are kept too, so the host still has the
+ * playlist of a show prepared while the network was there.
  */
 
 export interface ListenerComment {
@@ -138,6 +143,16 @@ export interface ListenerFeedOptions {
   fetch?: FetchLike;
   /** null: no socket, poll only. */
   socket?: SocketFactory | null;
+  /** The folders playlists are checked against; without, every track with
+   *  a file reads `nofolder`. */
+  files?: PlaylistFiles | null;
+}
+
+/** An episode's guide exports as blyxa served them (what the cache keeps). */
+interface GuideDocs {
+  topics: unknown;
+  questions: unknown;
+  tracks: unknown;
 }
 
 /** Collapse a burst of change events (a release is several writes). */
@@ -225,6 +240,11 @@ export class ListenerFeed {
   /** After blyxa answered the guide with an error: not before then. */
   private guideRetryAt = 0;
   private guideWarned = false;
+  private tracksWarned = false;
+  /** The guide exports per episode id, for the episodes read last. */
+  private guideDocs = new Map<string, GuideDocs>();
+  /** A check of the playlist's files is running. */
+  private checkingTracks = false;
   private lastSent = '';
   private socket: SocketLike | null = null;
   private socketRetry = 0;
@@ -264,7 +284,13 @@ export class ListenerFeed {
       this.opts.log.warn(`blyxa: cache ${file} unreadable (${(err as Error).message}); ignored`);
       return;
     }
-    const c = raw as { version?: unknown; rulesAt?: unknown; rules?: unknown; episodes?: unknown };
+    const c = raw as {
+      version?: unknown;
+      rulesAt?: unknown;
+      rules?: unknown;
+      episodes?: unknown;
+      guides?: unknown;
+    };
     if (!c || c.version !== 1 || !Array.isArray(c.rules)) {
       this.opts.log.warn(`blyxa: cache ${file} has no rules; ignored`);
       return;
@@ -279,6 +305,11 @@ export class ListenerFeed {
       this.episodes = parseEpisodes(c.episodes);
       // Old enough to be read again at the first chance.
       this.episodesAt = 0;
+    }
+    if (c.guides && typeof c.guides === 'object') {
+      for (const [id, d] of Object.entries(c.guides as Record<string, unknown>)) {
+        if (d && typeof d === 'object') this.guideDocs.set(id, d as GuideDocs);
+      }
     }
     this.opts.log.info(
       `blyxa: programme from the cache of ${new Date(this.rulesAt).toISOString()} ` +
@@ -302,6 +333,7 @@ export class ListenerFeed {
             rules: this.rulesRows,
             episodesAt: this.episodesAt,
             episodes: this.episodesDoc,
+            guides: Object.fromEntries(this.guideDocs),
           },
           null,
           2
@@ -378,6 +410,7 @@ export class ListenerFeed {
     };
     every(SLOT_CHECK_MS, () => this.checkSlot());
     every(PROGRAMME_CHECK_MS, () => this.updateProgramme());
+    every(PROGRAMME_CHECK_MS, () => void this.recheckTracks());
     every(cfg.pollSeconds * 1000, () => this.request());
     const make = this.opts.socket === undefined ? defaultSocket : this.opts.socket;
     if (make) this.openSocket(make);
@@ -594,7 +627,17 @@ export class ListenerFeed {
       }
     }
     this.pickSlot();
-    if (rulesError) throw rulesError;
+    if (rulesError) {
+      // blyxa is away: the guide prepared while it was there, if any.
+      const show = this.state.show;
+      if (show && !this.state.episode) {
+        const cached = await this.cachedGuide(show);
+        if (cached && this.state.show === show && !this.state.episode) {
+          this.update({ episode: cached, guide: 'unavailable' });
+        }
+      }
+      throw rulesError;
+    }
     const show = this.state.show;
     if (!show) {
       // A recording armed a few minutes early wants the coming episode.
@@ -645,18 +688,23 @@ export class ListenerFeed {
       this.episodes = rows;
       this.episodesDoc = doc;
       this.episodesAt = Date.now();
-      this.saveCache();
+      // Only the guides of the episodes blyxa still serves are kept.
+      const ids = new Set(rows.map((r) => r.id));
+      for (const id of [...this.guideDocs.keys()]) if (!ids.has(id)) this.guideDocs.delete(id);
       const slot = this.slot && this.slot.slug === show.slug ? this.slot : null;
       const ep = pickEpisode(rows, show.slug, slot, this.opts.clock());
       let guide: EpisodeGuide | null = null;
       if (ep) {
         const q = `?episode=${encodeURIComponent(ep.id)}`;
-        const [topics, questions] = await Promise.all([
+        const [topics, questions, tracks] = await Promise.all([
           this.session.get(`${this.base}/episode-topics${q}`),
           this.session.get(`${this.base}/episode-questions${q}`),
+          this.fetchTracks(ep.id, q),
         ]);
-        guide = buildGuide(ep, topics, questions);
+        this.guideDocs.set(ep.id, { topics, questions, tracks });
+        guide = buildGuide(ep, topics, questions, await this.checkedTracks(tracks, ep.slug));
       }
+      this.saveCache();
       this.guideWarned = false;
       this.guideRetryAt = 0;
       if (current()) this.update({ episode: guide, guide: guide ? 'ok' : 'none' });
@@ -670,7 +718,58 @@ export class ListenerFeed {
         this.guideWarned = true;
         this.opts.log.warn(`blyxa: no episode guide (${(err as Error).message})`);
       }
-      if (current()) this.update({ guide: 'unavailable' });
+      if (!current()) return;
+      // Nothing shown yet for this broadcast: what blyxa served before, if
+      // the cache has it.
+      const cached = this.state.episode ? null : await this.cachedGuide(show);
+      if (current()) this.update({ ...(cached ? { episode: cached } : {}), guide: 'unavailable' });
+    }
+  }
+
+  /** The playlist export of an episode. A blyxa without it has no playlist
+   *  (said once); one that fails on it keeps the last one it served, so a
+   *  hiccup does not empty the list on the host's screen. */
+  private async fetchTracks(episodeId: string, q: string): Promise<unknown> {
+    try {
+      const doc = await this.session.get(`${this.base}/episode-tracks${q}`);
+      this.tracksWarned = false;
+      return doc;
+    } catch (err) {
+      if (!this.tracksWarned) {
+        this.tracksWarned = true;
+        this.opts.log.warn(`blyxa: no playlist (${(err as Error).message})`);
+      }
+      const answered = err instanceof BlyxaError && err.status !== undefined;
+      return answered ? null : (this.guideDocs.get(episodeId)?.tracks ?? null);
+    }
+  }
+
+  private checkedTracks(doc: unknown, slug: string) {
+    return checkTracks(parseTracks(doc), slug, this.opts.files ?? null);
+  }
+
+  /** The guide of the episode on air from the exports kept last, or null. */
+  private async cachedGuide(show: ListenerShow): Promise<EpisodeGuide | null> {
+    const slot = this.slot && this.slot.slug === show.slug ? this.slot : null;
+    const ep = pickEpisode(this.episodes, show.slug, slot, this.opts.clock());
+    const docs = ep ? this.guideDocs.get(ep.id) : undefined;
+    if (!ep || !docs) return null;
+    const tracks = await this.checkedTracks(docs.tracks, ep.slug);
+    return buildGuide(ep, docs.topics, docs.questions, tracks);
+  }
+
+  /** Look at the playlist's files again: one renamed or copied in since the
+   *  last fetch shows within 30 s. Pushed only when a state changed. */
+  private async recheckTracks(): Promise<void> {
+    const ep = this.state.episode;
+    const slug = this.state.show?.slug;
+    if (!ep || !slug || !ep.tracks.length || this.checkingTracks || this.stopped) return;
+    this.checkingTracks = true;
+    try {
+      const tracks = await checkTracks(ep.tracks, slug, this.opts.files ?? null);
+      if (this.state.episode === ep && !this.stopped) this.update({ episode: { ...ep, tracks } });
+    } finally {
+      this.checkingTracks = false;
     }
   }
 

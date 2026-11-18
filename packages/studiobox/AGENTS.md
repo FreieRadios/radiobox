@@ -517,6 +517,32 @@ questions are ticked in blyxa. Covered by `episode.test.ts`, `markdown.test.ts`,
 the guide block in `feed.test.ts` and the Sendung block in
 `page-queue.test.ts`.
 
+**Playlist** (2026-11-18, `src/listeners/playlist.ts`) — the episode's
+tracks in running order from a fourth export, `episode-tracks?episode=<id>`
+(`id` = the episode–track link, stable while the track is in the list;
+`artist`, `title`, `file`), fetched with the topics and questions and
+carried as `episode.tracks`. `file` is relative to **the show's folder**,
+which the box knows from `filePlayer.dirs[].show: <slug>` (one folder per
+show, checked at load); it may be empty while no file is planned. Each
+track gets a state on this box (`checkTracks`, `FileDirs.showFolder` /
+`pathIn`, an async `stat`): `ready` (with `folder`), `nofile`, `nofolder`,
+`invalid` (leaves the folder or is no audio file), `missing`; the files are
+looked at again every 30 s, so a file copied in or renamed shows without a
+refetch. A track's own edit in blyxa (`element:changed` with the Track's
+id, which the export does not carry) shows within the guide's 10 s / poll
+delay; a move or add/remove (`relation:changed` from the episode) at once.
+A blyxa without the export: no playlist, the guide stays; a failure on it
+keeps the last one. The page shows the list under the guide (`#gdPl`, the
+state as a word, a missing file with its path) and **Playlist übernehmen**
+sends one `queueAdd` batch of the ready tracks, in order — only when
+pressed: an edit in blyxa never touches the queue, and starting stays the
+operator's ▶. Read-only: blyxa's "Läuft jetzt" (`playTrack`) is not set from
+the box. The cache file keeps the guide exports per episode (`guides`, only
+for the episodes blyxa still serves), so a box that starts offline shows the
+guide and playlist of the show on air (`guide: unavailable`). Tests:
+`playlist.test.ts`, the playlist cases in `feed.test.ts`, the Sendung block
+in `page-queue.test.ts`.
+
 **Logo**: `meters.logo` (svg/png/webp/jpg next to the config, checked at
 load) replaces the word "studiobox" in the header of the page and the
 spectator view (`brandHtml`, `__BRAND__` in `PAGE`, `<h1 id="brand">` in

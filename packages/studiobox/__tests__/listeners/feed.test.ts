@@ -9,6 +9,7 @@ import {
   SocketFactory,
   selectFeedback,
 } from '../../src/listeners/feed';
+import { PlaylistFiles } from '../../src/listeners/playlist';
 import { ProgrammeStatus } from '../../src/listeners/programme';
 
 const at = (y: number, mo: number, d: number, h: number, mi = 0, sec = 0) =>
@@ -66,6 +67,8 @@ function fakeBlyxa() {
     episodes: null as Record<string, unknown>[] | null,
     topics: {} as Record<string, Record<string, unknown>[]>,
     questions: {} as Record<string, Record<string, unknown>[]>,
+    /** The playlists; null: a blyxa without that export (404). */
+    tracks: {} as Record<string, Record<string, unknown>[]> | null,
   };
   let down = false;
   let refuse = false;
@@ -94,6 +97,8 @@ function fakeBlyxa() {
       return res(200, { rows: data.topics[ep] ?? [] });
     if (data.episodes && path.startsWith('/exports/station/episode-questions?'))
       return res(200, { rows: data.questions[ep] ?? [] });
+    if (data.episodes && data.tracks && path.startsWith('/exports/station/episode-tracks?'))
+      return res(200, { rows: data.tracks[ep] ?? [] });
     return res(404, {});
   };
   return {
@@ -133,7 +138,23 @@ function fakeSocket() {
   return { s, factory };
 }
 
-function setup(over: Partial<BlyxaConfig> = {}, start = at(2026, 9, 30, 18, 20)) {
+/** The show folders of a box: `wochenmarkt` is folder 2, and the files in
+ *  `have` are there (answered at once, so fake timers need no real I/O). */
+function fakeFiles(have: string[]) {
+  const files = new Set(have);
+  const f: PlaylistFiles = {
+    showFolder: (slug) => (slug === 'wochenmarkt' ? 2 : -1),
+    pathIn: (_folder, name) => (name.startsWith('..') ? null : `/show/${name}`),
+    exists: (p) => Promise.resolve(files.has(p.replace('/show/', ''))),
+  };
+  return { f, files };
+}
+
+function setup(
+  over: Partial<BlyxaConfig> = {},
+  start = at(2026, 9, 30, 18, 20),
+  files: PlaylistFiles | null = null
+) {
   let clock = start;
   const blyxa = fakeBlyxa();
   const sock = fakeSocket();
@@ -156,6 +177,7 @@ function setup(over: Partial<BlyxaConfig> = {}, start = at(2026, 9, 30, 18, 20))
     log: { ...quiet, warn: (m: string) => warns.push(m) },
     fetch: blyxa.fetch,
     socket: sock.factory,
+    files,
   });
   return {
     feed,
@@ -169,6 +191,10 @@ function setup(over: Partial<BlyxaConfig> = {}, start = at(2026, 9, 30, 18, 20))
     setClock: (ms: number) => (clock = ms),
   };
 }
+
+/** A playlist as `id:state`, in its order. */
+const states = (s: ListenerStatus | undefined) =>
+  s?.episode?.tracks.map((x) => `${x.id}:${x.state}`);
 
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
@@ -421,7 +447,79 @@ describe('ListenerFeed — the episode guide', () => {
       '/exports/station/episodes',
       '/exports/station/episode-topics?episode=ep-markt',
       '/exports/station/episode-questions?episode=ep-markt',
+      '/exports/station/episode-tracks?episode=ep-markt',
     ]);
+    t.feed.stop();
+  });
+
+  const TRACKS = [
+    { id: 'l2', artist: 'Dota Kehr', title: 'Zwei im Bus', file: 'Musik/Zwei im Bus.flac' },
+    { id: 'l1', artist: '', title: 'Intro', file: '2026-11/Intro.mp3' },
+    { id: 'l3', artist: 'Provinz', title: 'Neonlicht', file: '' },
+    { id: 'l4', artist: 'X', title: 'Raus', file: '../y.flac' },
+  ];
+
+  it("serves the playlist in blyxa's order, each track checked on this box", async () => {
+    const { f } = fakeFiles(['Musik/Zwei im Bus.flac']);
+    const t = setup({}, undefined, f);
+    withGuide(t);
+    t.blyxa.data.tracks!['ep-markt'] = TRACKS;
+    t.feed.start();
+    await settle();
+    expect(states(t.last())).toEqual(['l2:ready', 'l1:missing', 'l3:nofile', 'l4:invalid']);
+    expect(t.last().episode!.tracks[0]).toEqual({
+      id: 'l2',
+      artist: 'Dota Kehr',
+      title: 'Zwei im Bus',
+      file: 'Musik/Zwei im Bus.flac',
+      folder: 2,
+      state: 'ready',
+    });
+    t.feed.stop();
+  });
+
+  it('looks at the files again every 30 s, and follows a move in blyxa at once', async () => {
+    const { f, files } = fakeFiles(['Musik/Zwei im Bus.flac']);
+    const t = setup({}, undefined, f);
+    withGuide(t);
+    t.blyxa.data.tracks!['ep-markt'] = TRACKS;
+    t.feed.start();
+    await settle();
+    const n = t.pushed.length;
+    // Nothing changed on disk: nothing is pushed.
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(t.pushed.length).toBe(n);
+    // The intro is copied in, the song renamed away.
+    files.add('2026-11/Intro.mp3');
+    files.delete('Musik/Zwei im Bus.flac');
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(states(t.last())).toEqual(['l2:missing', 'l1:ready', 'l3:nofile', 'l4:invalid']);
+    // The host moves the intro up in blyxa: a link of the episode changed.
+    t.blyxa.data.tracks!['ep-markt'] = [TRACKS[1], TRACKS[0], TRACKS[2], TRACKS[3]];
+    t.sock.s.emit('relation:changed', { fromElementId: 'ep-markt' });
+    await jest.advanceTimersByTimeAsync(1_100);
+    expect(states(t.last())).toEqual(['l1:ready', 'l2:missing', 'l3:nofile', 'l4:invalid']);
+    t.feed.stop();
+  });
+
+  it('has no playlist on a blyxa without the export, and keeps the guide', async () => {
+    const t = setup({}, undefined, fakeFiles([]).f);
+    withGuide(t);
+    t.blyxa.data.tracks = null;
+    t.feed.start();
+    await settle();
+    expect(t.last()).toMatchObject({ guide: 'ok', episode: { id: 'ep-markt', tracks: [] } });
+    expect(t.warns.filter((w) => w.includes('no playlist'))).toHaveLength(1);
+    t.feed.stop();
+  });
+
+  it('marks every track without a show folder on this box', async () => {
+    const t = setup(); // no folders at all
+    withGuide(t);
+    t.blyxa.data.tracks!['ep-markt'] = TRACKS.slice(0, 3);
+    t.feed.start();
+    await settle();
+    expect(states(t.last())).toEqual(['l2:nofolder', 'l1:nofolder', 'l3:nofile']);
     t.feed.stop();
   });
 
@@ -686,6 +784,56 @@ describe('ListenerFeed — the rules cache on disk', () => {
     expect(b.prog().state).toBe('ok');
     expect(b.last().state).toBe('ok');
     b.feed.stop();
+  });
+
+  it('keeps the guide and playlist of the episode, for a box that starts offline', async () => {
+    const cacheFile = path.join(dir, 'blyxa-cache.json');
+    const { f } = fakeFiles(['Musik/a.flac']);
+    const a = setup({ cacheFile }, undefined, f);
+    a.blyxa.data.episodes = [
+      { id: 'ep-markt', slug: 'wochenmarkt', title: 'Stadtbäume', airDate: '2026-09-30' },
+    ];
+    a.blyxa.data.questions['ep-markt'] = [{ id: 'q1', text: 'Wer gießt?' }];
+    a.blyxa.data.tracks!['ep-markt'] = [
+      { id: 'l1', artist: 'A', title: 'Eins', file: 'Musik/a.flac' },
+      { id: 'l2', artist: 'B', title: 'Zwei', file: 'Musik/b.flac' },
+    ];
+    a.feed.start();
+    await settle();
+    a.feed.stop();
+    const cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    expect(cache.guides['ep-markt'].tracks.rows).toHaveLength(2);
+
+    const b = setup({ cacheFile }, undefined, f);
+    b.blyxa.setDown(true);
+    b.feed.start();
+    await settle();
+    expect(b.last()).toMatchObject({
+      state: 'offline',
+      guide: 'unavailable',
+      episode: { id: 'ep-markt', questions: [{ text: 'Wer gießt?' }] },
+    });
+    expect(states(b.last())).toEqual(['l1:ready', 'l2:missing']);
+    b.feed.stop();
+  });
+
+  it('forgets the guides of episodes blyxa no longer serves', async () => {
+    const cacheFile = path.join(dir, 'blyxa-cache.json');
+    const a = setup({ cacheFile });
+    a.blyxa.data.episodes = [
+      { id: 'ep-markt', slug: 'wochenmarkt', title: 'Stadtbäume', airDate: '2026-09-30' },
+    ];
+    a.feed.start();
+    await settle();
+    expect(Object.keys(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).guides)).toEqual([
+      'ep-markt',
+    ]);
+    a.blyxa.data.episodes = [
+      { id: 'ep-neu', slug: 'wochenmarkt', title: 'Neu', airDate: '2026-09-30' },
+    ];
+    await jest.advanceTimersByTimeAsync(5 * 60_000 + 46_000);
+    expect(Object.keys(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).guides)).toEqual(['ep-neu']);
+    a.feed.stop();
   });
 
   it('ignores an unreadable cache and starts pending', async () => {

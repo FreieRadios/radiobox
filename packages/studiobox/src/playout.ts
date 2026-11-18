@@ -141,6 +141,7 @@ export class PlayoutPipeline {
         onChange: (s) => this.meters?.broadcastListeners(s),
         onProgramme: (p) => this.meters?.broadcastProgramme(p),
         log: makeLog('blyxa'),
+        files: this.fileDirs,
       });
       this.blyxa = feed;
       this.meters?.onListListeners(() => feed.status());

@@ -298,6 +298,10 @@ filePlayer:
     # musicFree: the show's own jingles may stay in the music-free export.
     - { path: './jingles', label: Jingles, musicFree: true }
     - { path: './repeat', label: Repeat, hasScheduled: true, icon: '🔁' }
+    # show: this folder is the show's (its slug in blyxa). The playlist an
+    # episode has in blyxa names files relative to it ("Musik/x.flac"); the
+    # Sendung panel shows which are here and takes them into the queue.
+    # - { path: '/home/studio/Nextcloud/Frau Korn', label: Frau Korn, show: frau-korn }
     # A network share (SMB/CIFS) works too: mount it first, then point at the
     # mountpoint. Mount read-only via /etc/fstab so the OS owns it, e.g.:
     #   //192.168.0.148/Musikredaktion  /mnt/musikredaktion  cifs  \

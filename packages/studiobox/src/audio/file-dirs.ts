@@ -335,14 +335,28 @@ export class FileDirs {
       const i = this.streams.findIndex((s) => s.label === name);
       return i < 0 ? null : `${STREAM_PREFIX}${i}`;
     }
+    const resolved = this.pathIn(index, name);
+    if (!resolved) return null;
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return null;
+    return resolved;
+  }
+
+  /** Where `name` would be inside the folder at `index`: an absolute path
+   *  for an audio file name that stays inside the folder, else null. Does
+   *  not look at the disk (see `resolve` for that). */
+  pathIn(index: number, name: string): string | null {
     const root = this.root(index);
     if (!root || !name) return null;
     const resolved = path.resolve(root, name);
     const rel = path.relative(root, resolved);
     // Reject anything that escapes the root ("..") or is absolute elsewhere.
-    if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
     if (!AUDIO_EXTENSIONS.includes(path.extname(resolved).toLowerCase())) return null;
-    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return null;
     return resolved;
+  }
+
+  /** The folder that is the show `slug`'s (`dirs[].show`), or -1. */
+  showFolder(slug: string): number {
+    return slug ? this.dirs.findIndex((d) => d.show === slug) : -1;
   }
 }

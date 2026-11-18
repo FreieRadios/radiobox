@@ -165,7 +165,7 @@ export function resolveChannelColor(raw: unknown, label: string): string | undef
 }
 
 /** Normalize the configured browsable folders. Accepts the new `dirs` array
- *  (each entry a string or `{ path, label, hasScheduled, hideEmpty, icon }`)
+ *  (each entry a string or `{ path, label, hasScheduled, hideEmpty, icon, show }`)
  *  and the legacy single `dir` string for backward compatibility. Labels
  *  default to the folder basename, icons to a keyword guess; only dirs with
  *  `hasScheduled: true` are scanned for timestamped auto-play files. */
@@ -191,6 +191,7 @@ function resolveFilePlayerDirs(raw: Dict): FilePlayerDir[] {
         hasScheduled: entry.hasScheduled === true,
         hideEmpty: entry.hideEmpty !== false,
         ...(entry.musicFree === true ? { musicFree: true } : {}),
+        ...(typeof entry.show === 'string' && entry.show.trim() ? { show: entry.show.trim() } : {}),
         icon:
           typeof entry.icon === 'string' && entry.icon.trim()
             ? entry.icon.trim()
@@ -211,6 +212,13 @@ function resolveFilePlayerDirs(raw: Dict): FilePlayerDir[] {
   if (!dirs.length && raw.dir !== undefined) {
     const d = toDir(raw.dir);
     if (d) dirs.push(d);
+  }
+  // A playlist's paths are relative to its show's folder: one per show.
+  const shows = new Set<string>();
+  for (const d of dirs) {
+    if (!d.show) continue;
+    if (shows.has(d.show)) throw new Error(`filePlayer.dirs: two folders for the show "${d.show}"`);
+    shows.add(d.show);
   }
   if (!dirs.length)
     dirs.push({

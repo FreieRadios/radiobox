@@ -60,6 +60,30 @@ describe('filePlayer dirs resolution', () => {
     expect(cfg.filePlayer?.dirs.map((d) => d.musicFree)).toEqual([true, undefined]);
   });
 
+  it("names a show's folder by its slug, one folder per show", () => {
+    const ok = writeConfig(
+      [
+        'filePlayer:',
+        '  enabled: true',
+        '  dirs:',
+        '    - { path: "/nc/Frau Korn", label: Frau Korn, show: " frau-korn " }',
+        '    - { path: "./music", label: Music, show: "" }',
+      ].join('\n')
+    );
+    const cfg = loadConfig(ok);
+    expect(cfg.filePlayer?.dirs.map((d) => d.show)).toEqual(['frau-korn', undefined]);
+    const twice = writeConfig(
+      [
+        'filePlayer:',
+        '  enabled: true',
+        '  dirs:',
+        '    - { path: "/a", label: A, show: frau-korn }',
+        '    - { path: "/b", label: B, show: frau-korn }',
+      ].join('\n')
+    );
+    expect(() => loadConfig(twice)).toThrow('two folders for the show "frau-korn"');
+  });
+
   it('accepts bare path strings and defaults the label to the basename', () => {
     const { configPath, profilesPath } = writeConfig(
       ['filePlayer:', '  enabled: true', '  dirs:', '    - "/srv/audio/beds/"'].join('\n')
