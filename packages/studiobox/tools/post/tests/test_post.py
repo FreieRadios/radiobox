@@ -7,7 +7,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from postprod import fillers, music, recording, transcript  # noqa: E402
+from postprod import asr, fillers, music, recording, transcript  # noqa: E402
 from postprod.timeline import Piece, Segment, Timeline, split_segment  # noqa: E402
 
 
@@ -39,6 +39,48 @@ class FillerTests(unittest.TestCase):
         cuts = fillers.cuts_from_tokens(toks, lev)
         self.assertEqual(len(cuts), 1)
         self.assertGreaterEqual(cuts[0][1], 1.3)  # past the "äh" (1.2), snapped near the "m"
+
+
+    def test_short_hesitations_stay(self):
+        lev = np.full(1000, -30.0)
+        toks = [{"w": "und", "s": 1.0, "e": 1.3}, {"w": "[UH]", "s": 1.3, "e": 1.45}, {"w": "dann", "s": 1.45, "e": 1.8}]
+        self.assertEqual(fillers.cuts_from_tokens(toks, lev), [])
+
+
+class TokenChunkTests(unittest.TestCase):
+    def test_split_at_pauses(self):
+        lev = np.full(10000, -30.0)  # 100 s of talk
+        lev[2000:2060] = -70  # a 0.6 s pause at 20 s
+        lev[4500:4520] = -70  # 0.2 s at 45 s
+        pieces = asr.split_at_pauses(0.0, 100.0, lev)
+        self.assertEqual(pieces[0], (0.0, 20.3))
+        self.assertAlmostEqual(pieces[1][1], 45.1)
+        self.assertEqual(pieces[-1][1], 100.0)
+        for a, b in pieces:
+            self.assertLessEqual(b - a, 28.0 + 1e-9)
+        for (_, b), (a, _) in zip(pieces, pieces[1:]):
+            self.assertEqual(a, b)
+
+    def test_split_without_pause_takes_the_quietest_moment(self):
+        lev = np.full(5000, -30.0)
+        lev[2400] = -40
+        self.assertEqual(asr.split_at_pauses(0.0, 50.0, lev)[0], (0.0, 24.0))
+
+    def test_merge_split_fillers(self):
+        toks = [{"w": "Ä", "s": 1.0, "e": 1.1}, {"w": "hm.", "s": 1.12, "e": 1.4}, {"w": "Haus", "s": 1.5, "e": 1.9}]
+        out = asr.merge_split_fillers(toks)
+        self.assertEqual([t["w"] for t in out], ["ähm", "Haus"])
+        self.assertEqual((out[0]["s"], out[0]["e"]), (1.0, 1.4))
+        self.assertTrue(fillers.is_filler(out[0]["w"]))
+
+    def test_failed_pass_is_seen(self):
+        lev = np.full(3000, -30.0)  # 30 s of talk
+        good = [{"w": f"w{i}", "s": i * 0.3, "e": i * 0.3 + 0.2} for i in range(90)]
+        loop = [{"w": "Und.", "s": i * 0.3, "e": i * 0.3 + 0.2} for i in range(90)]
+        self.assertFalse(asr.tokens_look_bad(good, 0.0, 30.0, lev))
+        self.assertTrue(asr.tokens_look_bad(good[:5], 0.0, 30.0, lev))
+        self.assertTrue(asr.tokens_look_bad(loop, 0.0, 30.0, lev))
+        self.assertTrue(asr.tokens_look_bad([], 0.0, 30.0, lev))
 
 
 class TimelineTests(unittest.TestCase):

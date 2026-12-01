@@ -76,8 +76,10 @@ GPU needs the user in the `render` group — `sg render -c '…'`).
 
 Time for a one-hour show on the Ryzen AI 7 350 (8 threads,
 `nice`): audio steps 3 min, Whisper 4 min per speaker, the per-token pass
-46 min for 53 min of talk (beam 1), render + encode 3 min, summary 4 min on
-the GPU — 65 min in all. The box runs at its thermal limit meanwhile; at night
+46 min for 53 min of talk (beam 1, one chunk; in 15–28 s pieces it took
+90 min for 64 min of talk, 29 of 173 pieces redone with beam 5, and found
+175 fillers instead of 103), render + encode 3 min, summary 4 min on
+the GPU — 65 min in all (about 110 with the pieces). The box runs at its thermal limit meanwhile; at night
 or with `--threads 4` it stays cooler. Skip `tokens`/`fillers` for a quick
 version without filler cuts.
 
@@ -91,8 +93,8 @@ version without filler cuts.
 | breath | `breath.npz` | breaths per mic (0.22–0.9 s unvoiced, 10–40 dB under the voice, own speech within 1.5 s) → −10 dB envelope |
 | mix | `bus.f32`, `mic-<k>.f32`, `mix.npz` | per-mic leveler (talker frames to −26 dB K-weighted, Gaussian 2 s / 30 s), expander, compressor, breath reduction, gain-sharing automix; mics closed during songs except talk running into or out of them, and wherever they were off air for 10 s or more; three correction passes on the bus |
 | asr | `asr-<k>.json/.txt/.wav` | large-v3-turbo on each speaker's gated leveled mic, words with probabilities |
-| tokens | `tokens.json/.txt` | CrisperWhisper per token on the talk bus, only where the mics are open |
-| fillers | `cuts.json` | "äh"/"ähm" cuts snapped to the quietest 10 ms between the neighbouring tokens (never words — dialect particles like fei, gell, halt stay) |
+| tokens | `tokens.json/.txt` | CrisperWhisper per token on the talk bus, only where the mics are open, in pieces of 15–28 s split at pauses (on one long chunk it drops or loops for minutes); a piece that comes back nearly empty or looping is redone with beam 5 |
+| fillers | `cuts.json` | "äh"/"ähm" cuts of 0.25–1.2 s, snapped to the quietest 10 ms between the neighbouring tokens (never words — dialect particles like fei, gell, halt stay; shorter hesitations inside a sentence stay too, as in the editor's hand cut of 2026-12-02) |
 | render | `render-<mode>.f32/.json` | the three versions along a timeline (cuts with 15 ms crossfades, dropped items with 0.5 s pause and fades), −16 LUFS |
 | encode | the MP3s, `loudness.json` | 256 kbit/s, 4× oversampled limiter, ID3 tags, ebur128 check |
 | transcript | the transcript files, `transcript-llm.txt`, `dropped-fragments.txt` | words merged by time; bleed (same word on another mic at the same time while this person hardly talks) and garbled fragments removed; times mapped through the full version's timeline |

@@ -3,7 +3,13 @@
 Only the hesitation sounds are cut — never words. Dialect particles (fei,
 gell, halt, …) are words and are not matched. Each cut is snapped to the
 quietest 10 ms within 60 ms of the token's edges, between the neighbouring
-tokens, and must stay 0.08–1.2 s long.
+tokens, and must stay 0.25–1.2 s long.
+
+The 0.25 s floor comes from a hand edit (Anna, "Tu was du willst"
+2026-12-02, compared in recordings/post/…-gekuerzt/vergleich/): of the
+cuts still audible in the version she edited, she agreed with 44 % at a
+0.08 s floor and 59 % at 0.25 s, keeping 44 of the 53 she agreed with. The
+short ones sit inside the flow of a sentence; cutting them makes it choppy.
 """
 import re
 
@@ -12,7 +18,7 @@ import numpy as np
 from .levels import rms_level
 
 FILL = re.compile(r"^\W*(\[UH\]|\[UM\]|äh|ähm|äm|öh|öhm|ähh|ähhm)\W*$", re.I)
-MIN_SEC, MAX_SEC = 0.08, 1.2
+MIN_SEC, MAX_SEC = 0.25, 1.2
 
 
 def is_filler(token: str) -> bool:

@@ -244,18 +244,41 @@ def main(argv=None):
         t0 = time.time()
         bus = np.fromfile(p("bus.f32"), dtype="<f4")
         toks, lines = [], []
-        chunks = asr.chunks_for_tokens(open_frames & anytalk)
-        log(f"tokens: {len(chunks)} talk chunks, {sum(b - a for a, b in chunks) / 60:.0f} min")
-        for a, b in chunks:
+        lev10 = fillers.levels_10ms(bus)
+        chunks = [c for a, b in asr.chunks_for_tokens(open_frames & anytalk) for c in asr.split_at_pauses(a, b, lev10)]
+        log(f"tokens: {len(chunks)} chunks, {sum(b - a for a, b in chunks) / 60:.0f} min")
+
+        def quiet(*_):
+            pass
+
+        def run(a, b, beam):
             seg = asr.to_16k(bus[int(a * SR) : int(b * SR)])
-            words, ls = asr.transcribe_tokens(seg, threads=args.threads, beam=args.token_beam, log=log)
-            toks += [dict(w, s=round(w["s"] + a, 3), e=round(w["e"] + a, 3)) for w in words]
+            words, ls = asr.transcribe_tokens(seg, threads=args.threads, beam=beam, log=quiet)
+            return asr.merge_split_fillers([dict(w, s=round(w["s"] + a, 3), e=round(w["e"] + a, 3)) for w in words]), ls
+
+        redo = 0
+        for n, (a, b) in enumerate(chunks):
+            if (lev10[int(a * 100) : int(b * 100)] > -45).mean() < 0.05:
+                continue
+            words, ls = run(a, b, args.token_beam)
+            if args.token_beam < 5 and asr.tokens_look_bad(words, a, b, lev10):
+                w5, l5 = run(a, b, 5)  # a failed piece gets a second, thorough try
+                redo += 1
+                if len(w5) > len(words) or not asr.tokens_look_bad(w5, a, b, lev10):
+                    words, ls = w5, l5
+            toks += words
             lines += [f"[{a:8.1f}+] " + l for l in ls]
-            with open(p("tokens.partial.json"), "w") as f:  # progress; tokens.json only when complete
-                json.dump(toks, f, ensure_ascii=False)
+            if n % 10 == 9 or n == len(chunks) - 1:
+                with open(p("tokens.partial.json"), "w") as f:  # progress; tokens.json only when complete
+                    json.dump(toks, f, ensure_ascii=False)
+                log(f"tokens: {n + 1}/{len(chunks)} chunks, {sum(fillers.is_filler(x['w']) for x in toks)} fillers")
+        log(f"tokens: {redo} chunks redone with beam 5")
         with open(p("tokens.txt"), "w") as f:
             f.write("\n".join(lines) + "\n")
-        os.replace(p("tokens.partial.json"), p("tokens.json"))
+        with open(p("tokens.json"), "w") as f:
+            json.dump(toks, f, ensure_ascii=False)
+        if os.path.exists(p("tokens.partial.json")):
+            os.remove(p("tokens.partial.json"))
         del bus
         log(f"tokens: {len(toks)} tokens ({(time.time() - t0) / 60:.0f} min)")
 

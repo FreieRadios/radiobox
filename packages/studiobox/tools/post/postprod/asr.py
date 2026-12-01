@@ -106,6 +106,64 @@ def chunks_for_tokens(talk_frames, min_gap_sec=20.0, pad_sec=1.0):
     return [(max(0.0, a / FPS - pad_sec), min(F / FPS, b / FPS + pad_sec)) for a, b in runs(o)]
 
 
+def split_at_pauses(a, b, lev10, min_sec=15.0, max_sec=28.0, quiet_db=-50.0):
+    """[(from, to)] pieces of `a`..`b` (seconds), each `min_sec`..`max_sec`
+    long, split in the middle of the longest quiet run (`lev10`: dB per 10 ms)
+    in that window, else at its quietest 10 ms.
+
+    CrisperWhisper on one long chunk (the token pass used whole talk
+    stretches, up to an hour) drops or loops for minutes: on 2026-11-28 it
+    returned almost nothing in 24 of 130 half-minutes and found 103 "äh"s;
+    in pieces of 15-28 s it found 175 (Anna's hand cut agreed with them)."""
+    out, t = [], a
+    while t < b - 0.5:
+        if b - t <= max_sec:
+            out.append((t, b))
+            break
+        i, j = int((t + min_sec) * 100), int(min(b, t + max_sec) * 100)
+        q = lev10[i:j] < quiet_db
+        best, bs, run, st = 0, i, 0, 0
+        for k, v in enumerate(q):
+            run = run + 1 if v else 0
+            if run == 1:
+                st = k
+            if run > best:
+                best, bs = run, i + st
+        e = (bs + best // 2) / 100 if best else (i + int(np.argmin(lev10[i:j]))) / 100
+        out.append((t, e))
+        t = e
+    return out
+
+
+def merge_split_fillers(tokens):
+    """Short chunks make CrisperWhisper spell a filler as two tokens,
+    "Ä" + "h"/"hm" -> one "äh"/"ähm" token."""
+    out, i = [], 0
+    while i < len(tokens):
+        w = tokens[i]["w"].strip()
+        if w in ("Ä", "ä", "Äh", "äh", "Ö", "ö") and i + 1 < len(tokens):
+            nx = tokens[i + 1]["w"].strip().strip(".,!?").lower()
+            if nx in ("h", "hm", "m", "hh", "hmm") and tokens[i + 1]["s"] - tokens[i]["e"] < 0.15:
+                base = "äh" if w.lower().startswith("ä") else "öh"
+                out.append(dict(tokens[i], w=base + ("m" if "m" in nx else ""), e=tokens[i + 1]["e"]))
+                i += 2
+                continue
+        out.append(tokens[i])
+        i += 1
+    return out
+
+
+def tokens_look_bad(tokens, a, b, lev10, talk_db=-45.0):
+    """A failed token pass: few tokens for the talk in `a`..`b`, or one token
+    looping ("Und. Und. Und.")."""
+    talk = float((lev10[int(a * 100) : int(b * 100)] > talk_db).mean()) * (b - a)
+    if not tokens:
+        return talk > 3
+    ws = [x["w"].strip(" .,").lower() for x in tokens]
+    top = max(ws.count(w) for w in set(ws))
+    return len(tokens) / max(talk, 1.0) < 1.2 or (top > 15 and top > 0.3 * len(ws))
+
+
 def write_wav16(path, audio16k):
     import wave
 
