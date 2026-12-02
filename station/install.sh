@@ -5,7 +5,8 @@
 #   sudo station/install.sh --env … wifi service        # single steps
 #
 # Steps (all = in this order): packages node repo build icecast publish config
-# service power usb journal wifi lan mdns desktop nextcloud health kiosk card.
+# service power usb journal wifi lan tether mdns desktop nextcloud health kiosk
+# card.
 # Not in `all`: relay (the receiving box at the desk). ROLE in the env file
 # (studio | playout | recorder) picks the config template and what the
 # stream, Icecast and publish steps do.
@@ -13,7 +14,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ALL_STEPS=(packages node repo build icecast publish config service power usb journal wifi lan mdns desktop nextcloud health kiosk card)
+ALL_STEPS=(packages node repo build icecast publish config service power usb journal wifi lan tether mdns desktop nextcloud health kiosk card)
 
 say() { printf '\033[1;32m[station]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[station]\033[0m %s\n' "$*" >&2; }
@@ -60,6 +61,7 @@ load_env() {
   : "${NODE_BIN:=/usr/bin/node}" "${TIMEZONE:=Europe/Berlin}"
   : "${STREAM_ENABLED:=yes}" "${STREAM_SERVER:=local}" "${STREAM_MOUNT:=/studiobox}" "${STREAM_FORMAT:=mp3}"
   : "${AP_ENABLED:=yes}" "${AP_SSID:=studiobox}" "${AP_BAND:=bg}" "${AP_CHANNEL:=6}" "${AP_ADDRESS:=10.42.0.1/24}"
+  : "${TETHER_ENABLED:=yes}" "${TETHER_METRIC:=2000}"
   : "${AP_FALLBACK_IFACE:=}" "${AP_FALLBACK_BAND:=bg}" "${AP_FALLBACK_CHANNEL:=6}" "${AP_COUNTRY:=}"
   : "${HEALTH_ENABLED:=yes}" "${HEALTH_PORT:=4446}" "${KIOSK_ENABLED:=no}"
   : "${LAN_SHARE_ENABLED:=no}" "${LAN_ADDRESS:=10.43.0.1/24}"
@@ -437,6 +439,36 @@ step_lan() {
   nmcli con up studiobox-lan >/dev/null 2>&1 && say "lan: up" || say "lan: waits for a cable"
 }
 
+# A phone plugged in by USB with tethering on (Android: RNDIS/NCM, iPhone:
+# ipheth) is the box's way out to the internet wherever there is no cable: one
+# profile for whichever phone, whatever address it shows up with. Its routes
+# rank below any cable (TETHER_METRIC, a DHCP cable gets 100), so a plugged-in
+# phone never takes over a LAN that is there.
+TETHER_DRIVERS="rndis_host cdc_ether cdc_ncm ipheth"
+step_tether() {
+  local dev drv con
+  nmcli -t -f NAME con show | grep -qx studiobox-tether && nmcli con delete studiobox-tether >/dev/null
+  [ "$TETHER_ENABLED" = yes ] || {
+    say "tether: off"
+    return
+  }
+  say "tether: a USB-tethered phone is the way out when no cable is (route metric $TETHER_METRIC)"
+  nmcli con add type ethernet con-name studiobox-tether match.driver "$TETHER_DRIVERS" \
+    connection.autoconnect yes connection.autoconnect-priority 50 \
+    ipv4.method auto ipv4.route-metric "$TETHER_METRIC" \
+    ipv6.method auto ipv6.route-metric "$TETHER_METRIC" >/dev/null
+  # A phone that is plugged in already got NetworkManager's "Wired connection N":
+  # that one goes, ours takes the port.
+  for dev in /sys/class/net/*; do
+    drv="$(basename "$(readlink "$dev/device/driver" 2>/dev/null)")"
+    case " $TETHER_DRIVERS " in *" $drv "*) ;; *) continue ;; esac
+    dev="$(basename "$dev")"
+    con="$(nmcli -g GENERAL.CONNECTION dev show "$dev" 2>/dev/null || true)"
+    case "$con" in "Wired connection"*) nmcli con delete "$con" >/dev/null && say "tether: '$con' on $dev replaced" ;; esac
+    nmcli con up studiobox-tether ifname "$dev" >/dev/null 2>&1 && say "tether: up on $dev" || warn "tether: $dev did not come up"
+  done
+}
+
 # <host>.local answers only on the real network ports. Without this avahi also
 # publishes on Docker's bridges, and the name can point at 172.x.
 step_mdns() {
@@ -640,6 +672,18 @@ step_health() {
   sed -e "s|@RUN_USER@|$RUN_USER|g" -e "s|@APP_DIR@|$APP_DIR|g" -e "s|@STATE_DIR@|$STATE_DIR|g" \
     -e "s|@NODE_BIN@|$NODE_BIN|g" -e "s|@HEALTH_PORT@|$HEALTH_PORT|g" \
     "$HERE/systemd/studiobox-health.service.in" >/etc/systemd/system/studiobox-health.service
+  # The page's "Ausschalten / Neu starten": this user may power off and reboot
+  # through logind, inhibitors or other sessions notwithstanding - nothing else.
+  install -d -m 0755 /etc/polkit-1/rules.d
+  cat >/etc/polkit-1/rules.d/50-studiobox-power.rules <<RULES
+// Written by station/install.sh (health step): the health page's power buttons.
+polkit.addRule(function (action, subject) {
+  if (subject.user == "$RUN_USER" &&
+      /^org\\.freedesktop\\.login1\\.(power-off|reboot)(-multiple-sessions|-ignore-inhibit)?\$/.test(action.id)) {
+    return polkit.Result.YES;
+  }
+});
+RULES
   systemctl daemon-reload
   systemctl enable studiobox-health.service >/dev/null
   systemctl restart studiobox-health.service

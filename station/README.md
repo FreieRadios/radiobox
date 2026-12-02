@@ -62,27 +62,28 @@ sudo systemctl restart studiobox
 
 `all` runs these steps (each can be run on its own, and again):
 
-| Step        | What it does                                                                                                                                                                    |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages`  | ffmpeg, alsa-utils, git, NetworkManager, time zone, NTP                                                                                                                         |
-| `node`      | Node 20 from apt (or `NODE_BIN`), yarn 1.22.22                                                                                                                                  |
-| `repo`      | the `RUN_USER` (in group `audio`), a clone at `APP_DIR` if there is none                                                                                                        |
-| `build`     | `yarn install` + build — skipped while the checkout has uncommitted changes                                                                                                     |
-| `icecast`   | `studio` only: an Icecast on :8000 (apt `icecast2`; a running `icecast2` container is reused)                                                                                   |
-| `publish`   | only with `PUBLISH_NEXTCLOUD=yes` / `PUBLISH_WELOCAL=yes`: asks for the Nextcloud app password and the WeLocal token, kept in `/etc/studiobox/publish.env` (root only)        |
+| Step        | What it does                                                                                                                                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages`  | ffmpeg, alsa-utils, git, NetworkManager, time zone, NTP                                                                                                                                                        |
+| `node`      | Node 20 from apt (or `NODE_BIN`), yarn 1.22.22                                                                                                                                                                 |
+| `repo`      | the `RUN_USER` (in group `audio`), a clone at `APP_DIR` if there is none                                                                                                                                       |
+| `build`     | `yarn install` + build — skipped while the checkout has uncommitted changes                                                                                                                                    |
+| `icecast`   | `studio` only: an Icecast on :8000 (apt `icecast2`; a running `icecast2` container is reused)                                                                                                                  |
+| `publish`   | only with `PUBLISH_NEXTCLOUD=yes` / `PUBLISH_WELOCAL=yes`: asks for the Nextcloud app password and the WeLocal token, kept in `/etc/studiobox/publish.env` (root only)                                         |
 | `config`    | `STATE_DIR/studiobox.template.yaml`, created once from the role's preset; patched with the role, the stream, random role tokens (≥ 12 chars), the recordings folder, the Nextcloud folder, the publish targets |
-| `service`   | `studiobox.service`: starts at boot, restarts on failure, `Nice=-10`; picks the output card at every start (`bin/prestart.js`)                                                  |
-| `power`     | never suspends; lid, suspend and hibernate keys ignored                                                                                                                         |
-| `usb`       | no USB autosuspend (a sleeping audio interface drops out)                                                                                                                       |
-| `journal`   | persistent journal, at most 1 GB                                                                                                                                                |
-| `wifi`      | the Wi-Fi card becomes the access point `AP_SSID` at every boot; other Wi-Fi profiles stop joining by themselves; with `AP_FALLBACK_IFACE` a second card takes over (see below) |
-| `lan`       | a second Ethernet port hands out addresses to a playout box on a cable                                                                                                          |
-| `mdns`      | `<host>.local` resolves to the real network ports only, not to Docker's bridges (`MDNS_IFACES`, default: every port with hardware behind it)                                    |
-| `desktop`   | only with a desktop: PipeWire leaves the studio cards alone                                                                                                                     |
-| `nextcloud` | only with `NEXTCLOUD_ENABLED=yes`: asks for address, user and app password, then keeps `NEXTCLOUD_PATH` in sync with `NEXTCLOUD_DIR` every 5 minutes (`nextcloud-sync.timer`)   |
-| `health`    | `studiobox-health.service`: the box's state as a page at `http://<AP_ADDRESS>:HEALTH_PORT/` (see below)                                                                         |
-| `kiosk`     | only with `KIOSK_ENABLED=yes`: that page full screen on the box's own display (cage + Chromium on tty1)                                                                         |
-| `card`      | `STATE_DIR/station-card.html`: QR codes for the WLAN, the technician and the host view — print it                                                                               |
+| `service`   | `studiobox.service`: starts at boot, restarts on failure, `Nice=-10`; picks the output card at every start (`bin/prestart.js`)                                                                                 |
+| `power`     | never suspends; lid, suspend and hibernate keys ignored                                                                                                                                                        |
+| `usb`       | no USB autosuspend (a sleeping audio interface drops out)                                                                                                                                                      |
+| `journal`   | persistent journal, at most 1 GB                                                                                                                                                                               |
+| `wifi`      | the Wi-Fi card becomes the access point `AP_SSID` at every boot; other Wi-Fi profiles stop joining by themselves; with `AP_FALLBACK_IFACE` a second card takes over (see below)                                |
+| `lan`       | a second Ethernet port hands out addresses to a playout box on a cable                                                                                                                                         |
+| `tether`    | a phone on USB with tethering on is the way to the internet where there is no cable; its route ranks below any cable (`TETHER_METRIC`)                                                                         |
+| `mdns`      | `<host>.local` resolves to the real network ports only, not to Docker's bridges (`MDNS_IFACES`, default: every port with hardware behind it)                                                                   |
+| `desktop`   | only with a desktop: PipeWire leaves the studio cards alone                                                                                                                                                    |
+| `nextcloud` | only with `NEXTCLOUD_ENABLED=yes`: asks for address, user and app password, then keeps `NEXTCLOUD_PATH` in sync with `NEXTCLOUD_DIR` every 5 minutes (`nextcloud-sync.timer`)                                  |
+| `health`    | `studiobox-health.service`: the box's state as a page at `http://<AP_ADDRESS>:HEALTH_PORT/` (see below)                                                                                                        |
+| `kiosk`     | only with `KIOSK_ENABLED=yes`: that page full screen on the box's own display (cage + Chromium on tty1)                                                                                                        |
+| `card`      | `STATE_DIR/station-card.html`: QR codes for the WLAN, the technician and the host view — print it                                                                                                              |
 
 Not in `all`: **`relay`**, for the receiving box at the desk (below).
 

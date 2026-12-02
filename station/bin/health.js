@@ -9,7 +9,8 @@
 // Serves the page on / and the numbers on /health.json at HEALTH_PORT. Its own
 // process on purpose: when studiobox is down, this is what says so. It reads
 // studiobox's snapshots over the meters WebSocket like a page would and never
-// sends a command. Read-only throughout. /codes.json has the WLAN's name,
+// sends a command. Read-only, but for one thing: POST /power switches the box
+// off or restarts it (see powerRequest). /codes.json has the WLAN's name,
 // password and join QR code and the technician's link as a QR code - the same
 // as the printed station card, for whoever can open this page.
 'use strict';
@@ -328,8 +329,16 @@ async function ports() {
     const speed = Number(await read(`/sys/class/net/${n}/speed`));
     out.push({
       name: n,
-      up: ((await read(`/sys/class/net/${n}/operstate`)) || '').trim() === 'up',
+      // A tethered phone says "unknown" here for good: then the carrier decides.
+      up:
+        ['up', 'unknown'].includes(((await read(`/sys/class/net/${n}/operstate`)) || '').trim()) &&
+        ((await read(`/sys/class/net/${n}/carrier`)) || '').trim() === '1',
       wifi: fs.existsSync(`/sys/class/net/${n}/wireless`),
+      phone: TETHER_DRIVERS.includes(
+        path.basename(
+          (await fsp.readlink(`/sys/class/net/${n}/device/driver`).catch(() => '')) || ''
+        )
+      ),
       speed: speed > 0 ? speed : null,
       ipv4: (addrs[n] || []).filter((a) => a.family === 'IPv4').map((a) => a.address),
       rx,
@@ -339,11 +348,41 @@ async function ports() {
   return out;
 }
 
-/** The port the default route leaves by (/proc/net/route), or null. */
+/** Drivers of a phone on USB with tethering on (Android RNDIS/NCM, iPhone). */
+const TETHER_DRIVERS = ['rndis_host', 'cdc_ether', 'cdc_ncm', 'ipheth'];
+
+/** The port the default route leaves by (/proc/net/route: the lowest metric
+ *  wins), or null. */
 async function defaultRoute() {
   const t = (await read('/proc/net/route')) || '';
-  const r = t.split('\n').find((l) => l.split('\t')[1] === '00000000');
-  return r ? r.split('\t')[0] : null;
+  const r = t
+    .split('\n')
+    .map((l) => l.split('\t'))
+    .filter((c) => c[1] === '00000000' && c[7] === '00000000')
+    .sort((a, b) => Number(a[6]) - Number(b[6]))[0];
+  return r ? r[0] : null;
+}
+
+/** Whether the internet answers: a TCP connect to two public resolvers on 443,
+ *  at most every 15 s (each try waits up to 3 s). */
+let netCheck = { at: 0, ok: null, ms: null };
+function internet() {
+  if (Date.now() - netCheck.at < 15000) return Promise.resolve(netCheck);
+  const net = require('node:net');
+  const one = (host) =>
+    new Promise((resolve) => {
+      const t0 = Date.now();
+      const s = net.connect({ host, port: 443, timeout: 3000 });
+      const end = (ms) => (s.destroy(), resolve(ms));
+      s.once('connect', () => end(Date.now() - t0));
+      s.once('timeout', () => end(null));
+      s.once('error', () => end(null));
+    });
+  return Promise.all([one('9.9.9.9'), one('1.1.1.1')]).then((r) => {
+    const ms = r.filter((x) => x !== null);
+    netCheck = { at: Date.now(), ok: ms.length > 0, ms: ms.length ? Math.min(...ms) : null };
+    return netCheck;
+  });
 }
 
 /** Disk throughput of the system's NVMe/SATA disks (sectors of 512 bytes). */
@@ -470,7 +509,7 @@ const fmtUptime = (sec) => {
 // --- one picture ------------------------------------------------------------------
 
 async function collect() {
-  const [cpu, t, mem, dsk, cards, w, u, ntp, up, load, ice, net, route, io, clk, gi, deb] =
+  const [cpu, t, mem, dsk, cards, w, u, ntp, up, load, ice, net, route, io, clk, gi, deb, inet] =
     await Promise.all([
       cpuUse(),
       temps(),
@@ -495,6 +534,7 @@ async function collect() {
       cpuClock(),
       git(),
       read('/etc/debian_version'),
+      internet(),
     ]);
   const groups = [];
   const item = (label, value, state, detail) => ({ label, value, state, detail: detail || '' });
@@ -826,7 +866,7 @@ async function collect() {
     const traffic = n.rx !== null && n.tx !== null ? `↓ ${bits(n.rx)} · ↑ ${bits(n.tx)}` : '';
     nz.push(
       item(
-        n.name,
+        n.phone ? `${n.name} (Handy)` : n.name,
         n.up ? n.ipv4[0] || 'ohne IPv4' : n.wifi ? 'aus' : 'kein Kabel',
         'info',
         [n.speed && !n.wifi ? `${n.speed} Mbit/s` : '', n.up ? traffic : '']
@@ -835,8 +875,19 @@ async function collect() {
       )
     );
   }
+  const via = net.find((n) => n.name === route);
   nz.push(
-    item('Standardroute', route || 'keine', 'info', route ? 'Internet über diesen Port' : '')
+    item(
+      'Internet',
+      inet.ok === null ? '…' : inet.ok ? 'erreichbar' : 'nicht erreichbar',
+      inet.ok === false ? 'warn' : 'ok',
+      [
+        route ? `über ${route}${via && via.phone ? ' (Handy per USB)' : ''}` : 'keine Route',
+        inet.ms !== null ? `${inet.ms} ms` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    )
   );
   groups.push({ title: 'Netz', items: nz });
 
@@ -963,6 +1014,47 @@ async function qrCodes() {
   return codes.body;
 }
 
+// --- power: switch off, restart ---------------------------------------------------
+// Whoever can open this page may: it is as open as the studio WLAN (the
+// technician's link is on it too). Guarded against a mistap, not against a
+// person: the page asks first, and asks again, naming it, while the box is on
+// air or recording (409 until `force`). A custom header keeps other websites
+// out: a cross-site request with it needs a CORS preflight, which this server
+// never grants. Root comes from polkit (the `health` step's rule for this
+// user); systemctl lets studiobox close its recording (TimeoutStopSec) first.
+
+const POWER = { poweroff: 'ausschalten', reboot: 'neu starten' };
+
+/** What a shutdown would cut short, from the last measurement. */
+function busy() {
+  return ((current && current.groups) || [])
+    .flatMap((g) => g.items)
+    .filter((i) => i.state === 'onair' || i.state === 'rec')
+    .map((i) => `${i.label}: ${i.value}`);
+}
+
+function powerRequest(req, res) {
+  const answer = (code, body) => {
+    res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(body));
+  };
+  const action = String(req.headers['x-studiobox-power'] || '');
+  if (!POWER[action]) return answer(400, { error: 'unknown action' });
+  const force = /[?&]force=1\b/.test(req.url || '');
+  const now = busy();
+  if (now.length && !force) return answer(409, { busy: now });
+  console.log(
+    `health: ${action} from ${req.socket.remoteAddress}${now.length ? ` (${now.join(', ')})` : ''}`
+  );
+  // -i: a desktop session's inhibitor must not keep the box on.
+  execFile('systemctl', ['-i', action], { timeout: 15000 }, (err, _out, stderr) => {
+    if (err) {
+      console.error(`health: ${action} failed: ${(stderr || err.message).trim()}`);
+      answer(500, { error: (stderr || err.message).trim() });
+    } else answer(202, { ok: true });
+  });
+}
+
 // --- serve ------------------------------------------------------------------------
 
 let current = null;
@@ -978,7 +1070,13 @@ async function loop() {
 http
   .createServer((req, res) => {
     const url = (req.url || '/').split('?')[0];
-    if (url === '/health.json') {
+    if (url === '/power') {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { allow: 'POST' });
+        return res.end();
+      }
+      powerRequest(req, res);
+    } else if (url === '/health.json') {
       res.writeHead(current ? 200 : 503, {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': 'no-store',

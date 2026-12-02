@@ -227,6 +227,45 @@
         font-weight: 700;
         user-select: all;
       }
+      /* Switch off / restart, folded in the System panel. */
+      details.power {
+        border-top: 1px solid var(--line);
+        padding-top: 0.45em;
+      }
+      details.power summary {
+        cursor: pointer;
+        color: var(--muted);
+      }
+      .power .body {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.6em;
+        margin-top: 0.6em;
+      }
+      .power button {
+        flex: 1;
+        min-width: 8em;
+        padding: 0.7em 1em;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--raised);
+        color: var(--text);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .power button.off {
+        border-color: var(--chip-red);
+        color: var(--onair);
+      }
+      .power button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .power .msg {
+        flex-basis: 100%;
+        color: var(--warn);
+      }
       body.lost main {
         opacity: 0.35;
       }
@@ -257,6 +296,10 @@
       const join = el('details', 'join');
       join.hidden = true;
       let page = null;
+      // Switch off / restart: kept across renders like `join`.
+      const power = el('details', 'power');
+      const powerMsg = el('div', 'msg');
+      let powering = null; // the action under way: the page then says so, not "lost"
 
       function render(h) {
         // A new version of this page (an update): load it.
@@ -287,6 +330,7 @@
               s.append(r);
             }
             if (g.title === 'WLAN') s.append(join);
+            if (g.title === 'System' && !kiosk) s.append(power);
             return s;
           })
         );
@@ -311,7 +355,59 @@
         document.body.classList.add('lost');
         const st = $('state');
         st.className = 'lost';
-        st.textContent = 'Keine Antwort vom Zustandsdienst – Werte veraltet';
+        st.textContent = powering
+          ? powering === 'reboot'
+            ? 'Box startet neu – die Seite kommt von selbst wieder'
+            : 'Box ist ausgeschaltet'
+          : 'Keine Antwort vom Zustandsdienst – Werte veraltet';
+      }
+
+      // Asks first; the box answers 409 with what is running (on air,
+      // recording) and is then asked again, naming it.
+      const POWER = {
+        poweroff: ['Ausschalten', 'Box ausschalten?', 'Box fährt herunter …'],
+        reboot: ['Neu starten', 'Box neu starten?', 'Box startet neu …'],
+      };
+      async function powerDo(action, btns) {
+        const [, ask, going] = POWER[action];
+        if (!confirm(ask)) return;
+        btns.forEach((b) => (b.disabled = true));
+        powerMsg.textContent = '';
+        try {
+          let r = await sendPower(action, false);
+          if (r.status === 409) {
+            const { busy } = await r.json();
+            const again = `${ask}\n\nEs läuft noch:\n${busy.join('\n')}\n\nTrotzdem? Die Aufnahme wird sauber geschlossen.`;
+            if (!confirm(again)) return;
+            r = await sendPower(action, true);
+          }
+          if (r.status !== 202) {
+            const e = await r.json().catch(() => ({}));
+            throw new Error(e.error || String(r.status));
+          }
+          powering = action;
+          powerMsg.textContent = going;
+        } catch (e) {
+          powerMsg.textContent = 'Ging nicht: ' + e.message;
+        } finally {
+          if (!powering) btns.forEach((b) => (b.disabled = false));
+        }
+      }
+      const sendPower = (action, force) =>
+        fetch('power' + (force ? '?force=1' : ''), {
+          method: 'POST',
+          headers: { 'x-studiobox-power': action },
+        });
+      {
+        const box = el('div', 'body');
+        const btns = Object.keys(POWER).map((a) => {
+          const b = el('button', a === 'poweroff' ? 'off' : '', POWER[a][0]);
+          b.type = 'button';
+          b.addEventListener('click', () => powerDo(a, btns));
+          return b;
+        });
+        box.append(...btns, powerMsg);
+        power.append(el('summary', '', 'Ausschalten / Neu starten'), box);
       }
 
       async function poll() {
@@ -321,6 +417,8 @@
           if (!r.ok) throw new Error(String(r.status));
           const h = await r.json();
           setSkew(h.now, t0, Date.now());
+          // Back after a restart: the buttons work again.
+          if (powering) location.reload();
           render(h);
         } catch {
           lost();
