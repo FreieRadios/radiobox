@@ -187,8 +187,14 @@ anything, look at a snapshot (`recording`, `air.state`):
   calibrated for it (and guarded at construction). Don't introduce other rates
   without recalibrating loudness.
 - **Harbor output:** a Liquidsoap harbor mount that accepts **Ogg/FLAC**, set via
-  `output.harbor.url` (reference harbor seen on `http://…:4445`). The stream
-  must be flushed so the harbor doesn't stall.
+  `output.harbor.url` (reference harbor seen on `http://…:4445`), or an
+  Icecast mount (`format: mp3`; a remote studio pushes to the station's
+  Icecast and the box at the desk pulls the mount as a stream). The stream
+  must be flushed so the harbor doesn't stall. A dropped connection restarts
+  ffmpeg after 1 s; one that hangs (WLAN handing over to mobile data) is
+  ended once 3 s of audio wait in front of ffmpeg (`STALL_SECONDS` in
+  `audio/encoder.ts`). The kernel's send buffer takes MP3 for ~30 s first,
+  so a hang costs ~35–45 s on air.
 - If capture fails with a device-busy error, check for other holders with
   `fuser -v /dev/snd/*` (or run `doctor`, which names the holder).
 - **No capture card, no programme.** The capture card's blocks clock the

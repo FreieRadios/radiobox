@@ -10,16 +10,37 @@ import { Log } from '../util/log';
  *
  * Events: 'exit' (code). The pipeline restarts the encoder on unexpected exit
  * (e.g. harbor connection drop).
+ *
+ * A connection that hangs instead of dropping (a WLAN that hands over to
+ * mobile data, a router that changes its public address) never ends ffmpeg:
+ * the socket waits for minutes while our writes pile up in front of it. So
+ * once the harbor has not taken `STALL_SECONDS` of audio, ffmpeg is killed
+ * and the pipeline's restart connects anew.
  */
+export const STALL_SECONDS = 3;
+
+/** The part of a child process the encoder uses (a fake one in tests). */
+export type EncoderProcess = Pick<
+  ChildProcessWithoutNullStreams,
+  'stdin' | 'stderr' | 'on' | 'kill'
+>;
+
 export class Encoder extends EventEmitter {
-  private proc: ChildProcessWithoutNullStreams | null = null;
+  private proc: EncoderProcess | null = null;
+  private stalled = false;
 
   constructor(
     private out: OutputConfig,
     private capture: CaptureConfig,
-    private log: Log
+    private log: Log,
+    private spawnFn: (args: string[]) => EncoderProcess = (args) => spawn('ffmpeg', args)
   ) {
     super();
+  }
+
+  /** Bytes of input that make `STALL_SECONDS` (stereo f32). */
+  private get stallBytes(): number {
+    return STALL_SECONDS * this.capture.sampleRate * 2 * 4;
   }
 
   /** True while the harbor encoder ffmpeg process is running. */
@@ -63,8 +84,9 @@ export class Encoder extends EventEmitter {
     if (!this.out.harbor.enabled) return;
     const args = this.args();
     this.log.info('ffmpeg encoder:', 'ffmpeg', args.join(' ').replace(/\/\/[^@]*@/, '//***@'));
-    const proc = spawn('ffmpeg', args);
+    const proc = this.spawnFn(args);
     this.proc = proc;
+    this.stalled = false;
 
     proc.stderr.on('data', (d: Buffer) => {
       const s = d.toString().trim();
@@ -83,8 +105,17 @@ export class Encoder extends EventEmitter {
 
   /** Feed one encoded stereo block. Returns false on backpressure. */
   write(buf: Buffer): boolean {
-    if (!this.proc || !this.proc.stdin.writable) return false;
-    return this.proc.stdin.write(buf);
+    const proc = this.proc;
+    if (!proc || !proc.stdin.writable || this.stalled) return false;
+    if (proc.stdin.writableLength > this.stallBytes) {
+      this.stalled = true;
+      this.log.warn(`harbor took no audio for ${STALL_SECONDS} s (connection hangs); reconnecting`);
+      proc.kill('SIGKILL');
+      // Drop what is queued, so 'close' (and the restart) need not wait for it.
+      proc.stdin.destroy();
+      return false;
+    }
+    return proc.stdin.write(buf);
   }
 
   stop(): void {
