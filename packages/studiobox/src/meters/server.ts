@@ -2159,7 +2159,7 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
  function streamWords(st,now){
   const gone=st.goneSinceMs?Math.max(0,Math.round((now-st.goneSinceMs)/1000)):0;
   const why=st.reason==='off'?' — dort ist der Stream aus':st.reason==='refused'?' — Zugang abgelehnt (Token?)'
-   :st.reason==='missing'?' — Adresse nicht gefunden':'';
+   :st.reason==='missing'?' — dort sendet niemand (Sender aus oder Adresse falsch)':'';
   if(st.state==='connecting')return 'Stream verbindet …'+why;
   if(st.state==='playing')return st.connected?'Stream verbunden · Puffer '+dec1(st.bufferMs/1000)+' s'
    :'Stream verbindet neu … · Puffer noch '+dec1(st.bufferMs/1000)+' s'+why;
