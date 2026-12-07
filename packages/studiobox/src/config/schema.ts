@@ -91,6 +91,14 @@ export interface ChannelConfig {
   color?: string;
   profile?: string;
   processing: ChannelProcessing;
+  /** Mic only: an atmosphere mic (audience, room). On air like any mic, but
+   *  what it hears is never talk: it neither ducks the music nor keys the
+   *  headphone return. Leave it out of `automix.members`. */
+  ambience?: boolean;
+  /** Music only: false keeps the source out of the Flow 8 return (a live
+   *  source the room already hears directly, e.g. a DJ controller, would
+   *  come back late as an echo). Default true. */
+  return?: boolean;
 }
 
 export interface CaptureConfig {

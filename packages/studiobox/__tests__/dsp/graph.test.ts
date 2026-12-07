@@ -548,3 +548,44 @@ describe('Graph: free mics, live names and colours', () => {
     expect(graph.nameOf('A')).toBe('A');
   });
 });
+
+describe('Graph ambience mic and direct music (2026-12-03)', () => {
+  const duck = {
+    enabled: true,
+    targets: [],
+    thresholdDb: -40,
+    musicPresentDb: -45,
+    depthDb: -15,
+    attackMs: 20,
+    holdMs: 100,
+    releaseMs: 100,
+  };
+
+  it('an ambience mic airs but never ducks the music', () => {
+    const speech = concat(silence(1), tone(-20, 1));
+    const musicSig = tone(-20, 2, 440);
+    const ducks = (ambience: boolean) => {
+      const atmo = { ...mic(1, 'Atmo'), ...(ambience ? { ambience: true } : {}) };
+      const out = run(
+        new Graph(config([atmo], { lookahead: LOOK, filePlayer: player(), duck })),
+        [speech],
+        musicSig
+      );
+      return (
+        rmsDb(out.retL, SR / 2, SR - 2048) - rmsDb(out.retL, SR + SR / 2, 2 * SR - 2048)
+      );
+    };
+    expect(ducks(false)).toBeGreaterThan(13);
+    expect(Math.abs(ducks(true))).toBeLessThan(1);
+    // ... and it is still on air.
+    const g = new Graph(config([{ ...mic(1, 'Atmo'), ambience: true }]));
+    expect(rmsDb(run(g, [tone(-20, 1)]).l, SR / 2)).toBeGreaterThan(-40);
+  });
+
+  it('keeps a music source with return: false out of the return, not the programme', () => {
+    const dj = { ...music(1, 2, 'DJ'), return: false };
+    const out = run(new Graph(config([dj])), [tone(-20, 1), tone(-20, 1)]);
+    expect(rmsDb(out.retL, SR / 2)).toBeLessThan(-150);
+    expect(rmsDb(out.l, SR / 2)).toBeGreaterThan(-40);
+  });
+});

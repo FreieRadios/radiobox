@@ -142,6 +142,7 @@ export interface MeterSnapshot {
 
 interface MicNode {
   label: string;
+  ambience: boolean; // atmosphere mic: never talk (no duck, no return key)
   strip: ChannelStrip;
   processing: ChannelProcessing;
   source: number; // 0-based
@@ -166,6 +167,7 @@ interface MusicNode {
   right: number;
   gain: number;
   ducked: boolean;
+  toReturn: boolean; // false: kept out of the room's return
   leveler: MusicLeveler | null; // one gain per item, with the look-ahead (pre-duck)
   // Programme path of the file player's crossfade tail (virtual source only).
   tailDelayL: DelayLine | null;
@@ -385,6 +387,7 @@ export class Graph {
       if (ch.role === 'mic') {
         this.mics.push({
           label: ch.label,
+          ambience: ch.ambience === true,
           strip: new ChannelStrip(ch.processing, sr, { gate: gateN, leveler: levN }),
           processing: ch.processing,
           source: (ch.source as number) - 1,
@@ -413,7 +416,8 @@ export class Graph {
             cfg.duck.targets.includes(ch.label),
             false,
             musicN,
-            limN
+            limN,
+            ch.return !== false
           )
         );
       }
@@ -514,7 +518,8 @@ export class Graph {
     ducked: boolean,
     virtual: boolean,
     delayN: number,
-    limN: number
+    limN: number,
+    toReturn = true
   ): MusicNode {
     const sr = this.cfg.capture.sampleRate;
     const line = (n: number): DelayLine | null => (n > 0 ? new DelayLine(n) : null);
@@ -526,6 +531,7 @@ export class Graph {
       right,
       gain: dbToGain(processing.gainDb),
       ducked,
+      toReturn,
       leveler: processing.leveler.enabled ? new MusicLeveler(processing.leveler, sr, delayN) : null,
       itemStart: false,
       virtual,
@@ -629,11 +635,11 @@ export class Graph {
         m.active = talker && m.voice.voiced;
         if (m.active && m.heard < this.heardN && ++m.heard === this.heardN) this.heardChanges++;
         if (frameDone) {
-          this.voiced[i] = !off && m.voice.voiced;
-          this.strong[i] = !off && m.voice.strong;
+          this.voiced[i] = !off && !m.ambience && m.voice.voiced;
+          this.strong[i] = !off && !m.ambience && m.voice.strong;
         }
         const c = micOut[i] * m.muteGain;
-        roomKey += c * m.strip.roomGain;
+        if (!m.ambience) roomKey += c * m.strip.roomGain;
         micOut[i] = m.strip.level(c, m.active);
       }
 
@@ -698,7 +704,8 @@ export class Graph {
         freeTgtL = 0,
         freeTgtR = 0,
         freeOthL = 0,
-        freeOthR = 0;
+        freeOthR = 0,
+        directPeak = 0;
       let tapIdx = nMics;
       // Music on air: one gain for every music source, after its leveler and
       // before the duck (the room's return keeps its own level).
@@ -746,7 +753,11 @@ export class Graph {
           const p = Math.max(Math.abs(l), Math.abs(r));
           if (p > this.capMusicPeak) this.capMusicPeak = p;
         }
-        if (mu.ducked) {
+        if (!mu.toReturn) {
+          // Heard directly in the room, not returned; still music in the room.
+          const p = Math.max(Math.abs(l * rg), Math.abs(r * rg));
+          if (p > directPeak) directPeak = p;
+        } else if (mu.ducked) {
           retTgtL += l * rg + tl * trg;
           retTgtR += r * rg + tr * trg;
         } else {
@@ -795,7 +806,11 @@ export class Graph {
         tapIdx += 2;
       }
 
-      const rm = Math.max(Math.abs(retTgtL + retOthL), Math.abs(retTgtR + retOthR));
+      const rm = Math.max(
+        Math.abs(retTgtL + retOthL),
+        Math.abs(retTgtR + retOthR),
+        directPeak
+      );
       if (rm > this.roomMusicPeak) this.roomMusicPeak = rm;
 
       // --- music return for the room: ducked like on air, but now ---

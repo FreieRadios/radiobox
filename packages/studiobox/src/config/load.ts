@@ -659,6 +659,8 @@ function resolveChannel(raw: Dict, profiles: Dict): ChannelConfig {
     color: resolveChannelColor(raw.color, String(raw.label)),
     profile: profileName,
     processing,
+    ...(raw.ambience === true ? { ambience: true } : {}),
+    ...(raw.return === false ? { return: false } : {}),
   };
 }
 
@@ -822,6 +824,10 @@ function validate(cfg: StudioboxConfig, file: string): void {
     }
     if (ch.role === 'music' && !Array.isArray(ch.source)) {
       fail(`channel "${ch.label}": music role needs a [left, right] source pair`);
+    }
+    if (ch.ambience && ch.role !== 'mic') fail(`channel "${ch.label}": ambience is for mics`);
+    if (ch.return === false && ch.role !== 'music') {
+      fail(`channel "${ch.label}": return: false is for music channels`);
     }
   }
   for (const m of cfg.automix?.members ?? []) {
