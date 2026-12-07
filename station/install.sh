@@ -61,7 +61,7 @@ load_env() {
   : "${NODE_BIN:=/usr/bin/node}" "${TIMEZONE:=Europe/Berlin}"
   : "${STREAM_ENABLED:=yes}" "${STREAM_SERVER:=local}" "${STREAM_MOUNT:=/studiobox}" "${STREAM_FORMAT:=mp3}"
   : "${AP_ENABLED:=yes}" "${AP_SSID:=studiobox}" "${AP_BAND:=bg}" "${AP_CHANNEL:=6}" "${AP_ADDRESS:=10.42.0.1/24}"
-  : "${TETHER_ENABLED:=yes}" "${TETHER_METRIC:=2000}"
+  : "${TETHER_ENABLED:=yes}" "${TETHER_METRIC:=2000}" "${TETHER_FIREWALL:=yes}" "${TETHER_ALLOW_PORTS:=8000}"
   : "${AP_FALLBACK_IFACE:=}" "${AP_FALLBACK_BAND:=bg}" "${AP_FALLBACK_CHANNEL:=6}" "${AP_COUNTRY:=}"
   : "${HEALTH_ENABLED:=yes}" "${HEALTH_PORT:=4446}" "${KIOSK_ENABLED:=no}"
   : "${LAN_SHARE_ENABLED:=no}" "${LAN_ADDRESS:=10.43.0.1/24}"
@@ -445,9 +445,37 @@ step_lan() {
 # rank below any cable (TETHER_METRIC, a DHCP cable gets 100), so a plugged-in
 # phone never takes over a LAN that is there.
 TETHER_DRIVERS="rndis_host cdc_ether cdc_ncm ipheth"
+TETHER_HOOK=/etc/NetworkManager/dispatcher.d/50-studiobox-tether
+TETHER_NFT=/etc/studiobox/tether.nft
+
+# Mobile data is for the stream: over the phone's port only DHCP, DNS, NTP,
+# ICMP, the health page's internet check and TETHER_ALLOW_PORTS (the Icecast
+# the stream goes to) leave the box, and nothing at all from the studio WLAN
+# (the iPad's iCloud, updates). Everything else is refused at once, not left
+# hanging. Other ports (LAN, the access point itself) are untouched. The
+# dispatcher hook puts the phone's port into the set before it comes up.
+tether_firewall() {
+  /usr/sbin/nft destroy table inet studiobox_tether 2>/dev/null || true
+  if [ "$TETHER_ENABLED" != yes ] || [ "$TETHER_FIREWALL" != yes ]; then
+    rm -f "$TETHER_HOOK" "/etc/NetworkManager/dispatcher.d/pre-up.d/50-studiobox-tether" "$TETHER_NFT"
+    say "tether: no firewall - everything may go out over the phone"
+    return
+  fi
+  local ports
+  ports="$(echo "$TETHER_ALLOW_PORTS" | tr -s ' ,' ',' | sed 's/^,//; s/,$//')"
+  [ -n "$ports" ] || die "tether: TETHER_ALLOW_PORTS is empty (the Icecast port the stream goes to)"
+  install -d -m 0755 /etc/studiobox
+  sed "s|@PORTS@|$ports|g" "$HERE/systemd/tether.nft.in" >"$TETHER_NFT"
+  install -m 0755 "$HERE/bin/tether-dispatch.sh" "$TETHER_HOOK"
+  ln -sf "$TETHER_HOOK" /etc/NetworkManager/dispatcher.d/pre-up.d/50-studiobox-tether
+  /usr/sbin/nft -f "$TETHER_NFT"
+  say "tether: over the phone only the stream (TCP $ports), DNS, NTP; nothing from the studio WLAN"
+}
+
 step_tether() {
   local dev drv con
   nmcli -t -f NAME con show | grep -qx studiobox-tether && nmcli con delete studiobox-tether >/dev/null
+  tether_firewall
   [ "$TETHER_ENABLED" = yes ] || {
     say "tether: off"
     return
@@ -466,6 +494,7 @@ step_tether() {
     con="$(nmcli -g GENERAL.CONNECTION dev show "$dev" 2>/dev/null || true)"
     case "$con" in "Wired connection"*) nmcli con delete "$con" >/dev/null && say "tether: '$con' on $dev replaced" ;; esac
     nmcli con up studiobox-tether ifname "$dev" >/dev/null 2>&1 && say "tether: up on $dev" || warn "tether: $dev did not come up"
+    [ -f "$TETHER_NFT" ] && /usr/sbin/nft add element inet studiobox_tether ifs "{ $dev }"
   done
 }
 

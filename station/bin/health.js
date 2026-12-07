@@ -324,8 +324,10 @@ async function ports() {
   for (const n of names.sort()) {
     if (!fs.existsSync(`/sys/class/net/${n}/device`)) continue; // lo, docker, veth
     const st = `/sys/class/net/${n}/statistics`;
-    const rx = rate(`rx:${n}`, Number(await read(`${st}/rx_bytes`)));
-    const tx = rate(`tx:${n}`, Number(await read(`${st}/tx_bytes`)));
+    const rxBytes = Number(await read(`${st}/rx_bytes`));
+    const txBytes = Number(await read(`${st}/tx_bytes`));
+    const rx = rate(`rx:${n}`, rxBytes);
+    const tx = rate(`tx:${n}`, txBytes);
     const speed = Number(await read(`/sys/class/net/${n}/speed`));
     out.push({
       name: n,
@@ -343,6 +345,8 @@ async function ports() {
       ipv4: (addrs[n] || []).filter((a) => a.family === 'IPv4').map((a) => a.address),
       rx,
       tx,
+      rxBytes,
+      txBytes,
     });
   }
   return out;
@@ -868,6 +872,28 @@ async function collect() {
   const nz = [];
   for (const n of net) {
     const traffic = n.rx !== null && n.tx !== null ? `↓ ${bits(n.rx)} · ↑ ${bits(n.tx)}` : '';
+    if (n.phone && n.up) {
+      // Mobile data: what went over the phone since it was plugged in (the
+      // counters start with the port), and whether only the stream may.
+      const mb = (b) => `${Math.round(b / 1e6)} MB`;
+      nz.push(
+        item(
+          `${n.name} (Handy)`,
+          n.ipv4[0] || 'ohne IPv4',
+          'info',
+          [
+            `↑ ${mb(n.txBytes)} · ↓ ${mb(n.rxBytes)} seit Anstecken`,
+            traffic,
+            fs.existsSync('/etc/studiobox/tether.nft')
+              ? 'nur der Stream darf übers Handy'
+              : 'alles darf übers Handy',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        )
+      );
+      continue;
+    }
     nz.push(
       item(
         n.phone ? `${n.name} (Handy)` : n.name,

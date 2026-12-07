@@ -1,0 +1,34 @@
+#!/usr/sbin/nft -f
+# Written by station/install.sh (tether step): mobile data is for the stream.
+# The set holds the phone's port while it is up (NetworkManager dispatcher
+# hook 50-studiobox-tether); every other port passes untouched.
+destroy table inet studiobox_tether
+table inet studiobox_tether {
+  set ifs {
+    type ifname
+  }
+
+  chain output_out {
+    type filter hook output priority filter; policy accept;
+    oifname != @ifs accept
+    ct state established,related accept
+    udp dport { 67, 547 } accept comment "DHCP from the phone"
+    meta l4proto { tcp, udp } th dport 53 accept comment "DNS"
+    udp dport 123 accept comment "NTP"
+    meta l4proto { icmp, ipv6-icmp } accept comment "ping, neighbour discovery"
+    ip daddr { 9.9.9.9, 1.1.1.1 } tcp dport 443 accept comment "health page: internet check"
+    tcp dport { @PORTS@ } accept comment "the stream (TETHER_ALLOW_PORTS)"
+    # A reset: the program gets "refused" at once (an ICMP answer to our own
+    # packet never reaches it, it would wait for its timeout).
+    meta l4proto tcp counter reject with tcp reset
+    counter reject with icmpx admin-prohibited
+  }
+
+  # The studio WLAN's devices (NAT by NetworkManager's shared mode) never
+  # reach the phone.
+  chain forward_out {
+    type filter hook forward priority filter; policy accept;
+    oifname @ifs meta l4proto tcp counter reject with tcp reset
+    oifname @ifs counter reject with icmpx admin-prohibited
+  }
+}
