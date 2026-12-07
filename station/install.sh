@@ -7,8 +7,9 @@
 # Steps (all = in this order): packages node repo build icecast publish config
 # service power usb journal wifi lan mdns desktop nextcloud health kiosk card.
 # Not in `all`: relay (the receiving box at the desk). ROLE in the env file
-# (studio | playout | recorder) picks the config template and what the
-# stream, Icecast and publish steps do.
+# (studio | playout | recorder | playout+recorder) picks the config template
+# and what the stream, Icecast and publish steps do. playout+recorder runs two
+# services on one box: studiobox (playout) and studiobox-recorder.
 # Every step can be run again; it converges instead of piling up.
 set -euo pipefail
 
@@ -67,7 +68,9 @@ load_env() {
   : "${ROLE:=studio}" "${RECORDER_INPUT:=}" "${REPEATS_ENABLED:=no}"
   : "${PUBLISH_NEXTCLOUD:=no}" "${PUBLISH_NEXTCLOUD_DIR:=Aufnahmen}" "${PUBLISH_NEXTCLOUD_FORMAT:=flac}"
   : "${PUBLISH_WELOCAL:=no}" "${WELOCAL_URL:=}" "${PUBLISH_WELOCAL_STATUS:=publish}"
-  case "$ROLE" in studio | playout | recorder) ;; *) die "ROLE must be studio, playout or recorder (is: $ROLE)" ;; esac
+  case "$ROLE" in studio | playout | recorder | playout+recorder) ;;
+    *) die "ROLE must be studio, playout, recorder or playout+recorder (is: $ROLE)" ;;
+  esac
   # Only the studio box streams to a playout box and carries the tablets' WLAN by default.
   if [ "$ROLE" != studio ]; then STREAM_ENABLED=no; fi
   NODE_DIR="$(dirname "$NODE_BIN")"
@@ -151,21 +154,36 @@ step_build() {
 
 # The config template: created once, then the station's settings (stream,
 # roles, recordings) are patched in. Everything else in it is yours to edit.
+# playout+recorder renders two: the playout's in STATE_DIR (studiobox.service)
+# and the recorder's in STATE_DIR/recorder (studiobox-recorder.service).
 step_config() {
   install -d -o "$RUN_USER" -m 0750 "$STATE_DIR"
-  local tpl="$STATE_DIR/studiobox.template.yaml"
+  if [ "$ROLE" = playout+recorder ]; then
+    render_config playout "$STATE_DIR" yes
+    install -d -o "$RUN_USER" -m 0750 "$STATE_DIR/recorder"
+    render_config recorder "$STATE_DIR/recorder" no
+  else
+    render_config "$ROLE" "$STATE_DIR" yes
+  fi
+}
+
+# render_config <role> <dir> <primary: yes|no>
+render_config() {
+  local role="$1" dir="$2" primary="$3"
+  local tpl="$dir/studiobox.template.yaml"
   if [ ! -f "$tpl" ]; then
     local preset="$APP_DIR/packages/studiobox/config/studiobox.flow8-session.example.yaml"
-    [ "$ROLE" = studio ] || preset="$APP_DIR/packages/studiobox/config/studiobox.$ROLE.example.yaml"
-    local from="${TEMPLATE_FROM:-$preset}"
+    [ "$role" = studio ] || preset="$APP_DIR/packages/studiobox/config/studiobox.$role.example.yaml"
+    local from="$preset"
+    [ "$primary" = yes ] && from="${TEMPLATE_FROM:-$preset}"
     say "config: template from $from"
     install -o "$RUN_USER" -m 0600 "$from" "$tpl"
     warn "config: check the lines marked ADAPT in $tpl (devices, folders)"
   fi
   # config/studiobox.yaml in the package is where everybody looks first: make
-  # it the template, so an edit there is the edit that counts.
+  # it the (primary) template, so an edit there is the edit that counts.
   local own="$APP_DIR/packages/studiobox/config/studiobox.yaml"
-  if [ ! -L "$own" ]; then
+  if [ "$primary" = yes ] && [ ! -L "$own" ]; then
     if [ -e "$own" ]; then
       mv "$own" "$own.bak-$(date +%Y%m%d)"
       warn "config: $own moved aside (.bak-$(date +%Y%m%d)), it is a link to $tpl now"
@@ -173,7 +191,7 @@ step_config() {
     as_user ln -s "$tpl" "$own"
   fi
   local url=""
-  if [ "$STREAM_ENABLED" = yes ]; then
+  if [ "$STREAM_ENABLED" = yes ] && [ "$role" = studio ]; then
     if [ "$STREAM_SERVER" = local ]; then
       [ -n "${ICECAST_SOURCE_PASSWORD:-}" ] || die "config: no ICECAST_SOURCE_PASSWORD yet - run the icecast step first"
       url="icecast://source:$(node_enc "$ICECAST_SOURCE_PASSWORD")@127.0.0.1:8000${STREAM_MOUNT}"
@@ -183,16 +201,24 @@ step_config() {
   fi
   local nc=""
   [ "$NEXTCLOUD_ENABLED" = yes ] && nc="$NEXTCLOUD_DIR"
-  say "config: role $ROLE, stream ${url:+on (${STREAM_FORMAT}, mount ${STREAM_MOUNT})}${url:-off}, role tokens, recordings${nc:+, Nextcloud folder}"
+  # Both halves of playout+recorder: the recorder publishes and writes to
+  # STATE_DIR/recordings, the playout repeats from there (and from Nextcloud).
+  local both=no pub_nc="$PUBLISH_NEXTCLOUD" pub_wl="$PUBLISH_WELOCAL" port=""
+  if [ "$ROLE" = playout+recorder ]; then
+    both=yes
+    if [ "$role" = playout ]; then pub_nc=no pub_wl=no; else port=4447; fi
+  fi
+  say "config: role $role${port:+ (port $port)}, stream ${url:+on (${STREAM_FORMAT}, mount ${STREAM_MOUNT})}${url:-off}, role tokens, recordings${nc:+, Nextcloud folder}"
   as_user env TPL="$tpl" URL="$url" FMT="$STREAM_FORMAT" REC="${RECORDINGS_DIR:-$STATE_DIR/recordings}" \
-    NC_DIR="$nc" NC_LABEL="$NEXTCLOUD_LABEL" ROLE="$ROLE" REC_INPUT="$RECORDER_INPUT" REPEATS="$REPEATS_ENABLED" \
-    PUB_NC="$PUBLISH_NEXTCLOUD" PUB_NC_DIR="$PUBLISH_NEXTCLOUD_DIR" PUB_NC_FORMAT="$PUBLISH_NEXTCLOUD_FORMAT" \
+    NC_DIR="$nc" NC_LABEL="$NEXTCLOUD_LABEL" ROLE="$role" REC_INPUT="$RECORDER_INPUT" REPEATS="$REPEATS_ENABLED" \
+    BOTH="$both" PORT="$port" STATE="$dir" \
+    PUB_NC="$pub_nc" PUB_NC_DIR="$PUBLISH_NEXTCLOUD_DIR" PUB_NC_FORMAT="$PUBLISH_NEXTCLOUD_FORMAT" \
     NC_URL="${NEXTCLOUD_URL:-}" NC_USER="${NEXTCLOUD_USER:-}" \
-    PUB_WL="$PUBLISH_WELOCAL" PUB_WL_URL="$WELOCAL_URL" PUB_WL_STATUS="$PUBLISH_WELOCAL_STATUS" \
+    PUB_WL="$pub_wl" PUB_WL_URL="$WELOCAL_URL" PUB_WL_STATUS="$PUBLISH_WELOCAL_STATUS" \
     "$NODE_BIN" -e '
 const fs = require("fs"), crypto = require("crypto"), path = require("path");
 const yaml = require(require.resolve("js-yaml", { paths: [process.argv[1]] }));
-const { TPL, URL, FMT, REC, NC_DIR, NC_LABEL, ROLE, REC_INPUT, REPEATS } = process.env;
+const { TPL, URL, FMT, REC, NC_DIR, NC_LABEL, ROLE, REC_INPUT, REPEATS, BOTH, PORT, STATE } = process.env;
 const { PUB_NC, PUB_NC_DIR, PUB_NC_FORMAT, NC_URL, NC_USER, PUB_WL, PUB_WL_URL, PUB_WL_STATUS } = process.env;
 const c = yaml.load(fs.readFileSync(TPL, "utf8"));
 c.output = c.output || {};
@@ -201,8 +227,12 @@ c.output.harbor = URL
   : { ...(c.output.harbor || {}), enabled: false };
 c.output.backup = c.output.backup || { enabled: true };
 if (!c.output.backup.dir || !c.output.backup.dir.startsWith("/")) c.output.backup.dir = REC;
-fs.mkdirSync(c.output.backup.dir, { recursive: true });
+if (BOTH === "yes" && ROLE === "recorder") c.output.backup.dir = REC;
+if (ROLE !== "playout") fs.mkdirSync(c.output.backup.dir, { recursive: true });
 c.meters = c.meters || { enabled: true, port: 4445 };
+// Two services on one box: each its own port, state file and blyxa cache.
+if (PORT) c.meters.port = Number(PORT);
+if (BOTH === "yes") c.stateFile = path.join(STATE, "session-state.json");
 const r = (c.meters.roles = c.meters.roles || {});
 r.enabled = true;
 r.tokens = r.tokens || {};
@@ -230,30 +260,42 @@ if (PUB_NC === "yes" || PUB_WL === "yes") {
   pub.enabled = true;
   pub.nextcloud = { ...(pub.nextcloud || {}), enabled: PUB_NC === "yes", url: NC_URL, username: NC_USER, dir: PUB_NC_DIR, format: PUB_NC_FORMAT };
   pub.welocal = { ...(pub.welocal || {}), enabled: PUB_WL === "yes", url: PUB_WL_URL, status: PUB_WL_STATUS };
+} else if (BOTH === "yes" && ROLE === "playout" && c.publish) {
+  c.publish.enabled = false;
 }
 // Guests share the WLAN: a token they can guess is a technician they become.
 for (const k of ["tech", "host", "guest", "stream"])
   if (!r.tokens[k] || String(r.tokens[k]).length < 12) r.tokens[k] = crypto.randomBytes(12).toString("base64url");
-// The Nextcloud folder in the file browser, unless a folder there already
-// holds it. Relative paths resolve where the service starts studiobox.
-if (NC_DIR) {
+// A folder in the file browser, unless a folder there already holds it.
+// Relative paths resolve where the service starts studiobox.
+const cwd = path.join(process.argv[1], "packages/studiobox");
+const addDir = (dir, label, extra) => {
   const fp = (c.filePlayer = c.filePlayer || { enabled: true });
   if (!Array.isArray(fp.dirs) || !fp.dirs.length) fp.dirs = fp.dir ? [fp.dir] : [];
   delete fp.dir;
-  const cwd = path.join(process.argv[1], "packages/studiobox");
   const holds = (e) => {
     const p = typeof e === "string" ? e : e && e.path;
     if (typeof p !== "string" || !p.trim()) return false;
-    const rel = path.relative(path.resolve(cwd, p.trim()), NC_DIR);
+    const rel = path.relative(path.resolve(cwd, p.trim()), dir);
     return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
   };
-  if (!fp.dirs.some(holds)) fp.dirs.push({ path: NC_DIR, label: NC_LABEL });
-  fs.mkdirSync(NC_DIR, { recursive: true });
+  const hit = fp.dirs.find(holds);
+  if (hit) return typeof hit === "string" ? path.basename(hit) : hit.label || path.basename(hit.path);
+  fp.dirs.push({ path: dir, label, ...extra });
+  fs.mkdirSync(dir, { recursive: true });
+  return label;
+};
+const repeatDirs = [];
+if (ROLE !== "recorder") {
+  // The recorder of the same box writes the originals: a folder of its own,
+  // never scanned for timestamps (every recording carries one).
+  if (BOTH === "yes") repeatDirs.push(addDir(REC, "Aufnahmen", { hasScheduled: false, hideEmpty: false }));
+  if (NC_DIR) repeatDirs.push(addDir(NC_DIR, NC_LABEL, {}));
 }
-// The programme repeats from the recordings in the Nextcloud folder (playout box).
+// The programme repeats from those recordings (playout box).
 if (REPEATS === "yes" && c.filePlayer) {
   const fp = c.filePlayer;
-  fp.repeats = { horizonHours: 36, ...(fp.repeats || {}), enabled: true, dirs: NC_DIR ? [NC_LABEL] : [] };
+  fp.repeats = { horizonHours: 36, ...(fp.repeats || {}), enabled: true, dirs: repeatDirs };
 }
 fs.writeFileSync(TPL, yaml.dump(c, { lineWidth: 120 }), { mode: 0o600 });
 ' "$APP_DIR"
@@ -302,19 +344,36 @@ step_icecast() {
 
 step_service() {
   install_env
-  say "service: /etc/systemd/system/studiobox.service"
-  sed -e "s|@RUN_USER@|$RUN_USER|g" -e "s|@APP_DIR@|$APP_DIR|g" -e "s|@STATE_DIR@|$STATE_DIR|g" \
+  install_unit studiobox "$STATE_DIR"
+  if [ "$ROLE" = playout+recorder ]; then
+    install_unit studiobox-recorder "$STATE_DIR/recorder"
+  elif [ -f /etc/systemd/system/studiobox-recorder.service ]; then
+    say "service: role $ROLE has no second recorder - studiobox-recorder.service off"
+    systemctl disable --now studiobox-recorder.service >/dev/null 2>&1 || true
+  fi
+}
+
+# install_unit <name> <state dir>: the service rendering <state dir>/studiobox.yaml.
+install_unit() {
+  local name="$1" dir="$2"
+  say "service: /etc/systemd/system/$name.service"
+  sed -e "s|@RUN_USER@|$RUN_USER|g" -e "s|@APP_DIR@|$APP_DIR|g" -e "s|@STATE_DIR@|$dir|g" \
     -e "s|@NODE_BIN@|$NODE_BIN|g" -e "s|@NODE_DIR@|$NODE_DIR|g" \
-    "$HERE/systemd/studiobox.service.in" >/etc/systemd/system/studiobox.service
+    -e "s|^SyslogIdentifier=.*|SyslogIdentifier=$name|" \
+    "$HERE/systemd/studiobox.service.in" >"/etc/systemd/system/$name.service"
+  if [ "$name" = studiobox-recorder ]; then
+    sed -i -e 's|^Description=.*|Description=studiobox recorder (one file per airing, published) beside the playout|' \
+      "/etc/systemd/system/$name.service"
+  fi
   systemctl daemon-reload
-  systemctl enable studiobox.service >/dev/null
-  if pgrep -u "$RUN_USER" -f 'node .*dist/index.js' >/dev/null && ! systemctl is-active -q studiobox; then
+  systemctl enable "$name.service" >/dev/null
+  if [ "$name" = studiobox ] && pgrep -u "$RUN_USER" -f 'node .*dist/index.js' >/dev/null && ! systemctl is-active -q studiobox; then
     warn "service: a studiobox started by hand is running - stop it, then: sudo systemctl start studiobox"
   elif [ ! -f "$APP_DIR/packages/studiobox/dist/index.js" ]; then
-    warn "service: no build yet ($APP_DIR/packages/studiobox/dist) - build, then: sudo systemctl start studiobox"
+    warn "service: no build yet ($APP_DIR/packages/studiobox/dist) - build, then: sudo systemctl start $name"
   else
-    systemctl restart studiobox
-    say "service: started (journalctl -u studiobox -f)"
+    systemctl restart "$name"
+    say "service: started (journalctl -u $name -f)"
   fi
 }
 

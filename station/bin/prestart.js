@@ -42,7 +42,9 @@ function cards() {
 const cfg = yaml.load(fs.readFileSync(templatePath, 'utf8'));
 const wanted = (process.env.OUTPUT_CARDS || '').split(/\s+/).filter(Boolean);
 
-if (wanted.length) {
+// A recorder has no programme output (on a playout+recorder box the card is
+// the playout's).
+if (wanted.length && cfg.mode !== 'recorder') {
   cfg.output = cfg.output || {};
   const monitor = cfg.output.monitor || {};
   const present = cards();
