@@ -65,6 +65,14 @@ describe('config: buffered-design blocks and their defaults', () => {
     );
   });
 
+  it('starts without a blyxa password (the feed then runs on its cache)', () => {
+    const bx = 'url: "http://blyxa:3000", username: studiobox, app: radioz-programm';
+    expect(load([`blyxa: { enabled: true, ${bx}, password: "" }`]).cfg().blyxa).toMatchObject({
+      enabled: true,
+      password: '',
+    });
+  });
+
   it('takes the password from STUDIOBOX_BLYXA_PASSWORD', () => {
     const bx = 'url: "http://blyxa:3000", username: studiobox, app: radioz-programm';
     process.env.STUDIOBOX_BLYXA_PASSWORD = 'from-env';

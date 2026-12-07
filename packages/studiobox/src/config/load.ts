@@ -757,7 +757,7 @@ function validate(cfg: StudioboxConfig, file: string): void {
     // The programme app's name is in every export path; there is no sensible default.
     if (!bx.app) fail("blyxa.app is required (the programme app's name, e.g. radioz-programm)");
     if (!bx.username) fail('blyxa.username is required');
-    if (!bx.password) fail('blyxa.password (or STUDIOBOX_BLYXA_PASSWORD) is required');
+    // No password is no reason to stay silent: the feed then runs on its cache.
   }
   const pub = cfg.publish;
   if (pub?.enabled) {

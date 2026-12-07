@@ -2175,6 +2175,13 @@ describe('meters page — Hörer:innen (listener feedback)', () => {
     expect(p.byId('lisState').textContent).toBe('Laut Sendeplan läuft gerade keine Sendung');
     expect(p.byId('lisHearts').textContent).toBe('');
   });
+
+  it('stays hidden without a password: nothing to show, and no warning', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    p.push({ type: 'listeners', status: status({ state: 'nologin', comments: [], hearts: 0 }) });
+    expect(p.byId('lisbox').style.display).toBe('none');
+  });
 });
 
 describe('meters page — Programm (now and next from blyxa)', () => {
@@ -2243,6 +2250,24 @@ describe('meters page — Programm (now and next from blyxa)', () => {
     expect(p.byId('progNext').textContent).toMatch(/^Danach: Nachtschicht ab /);
     expect(p.byId('progNote').textContent).toBe(`Sendeplan nicht erreichbar – Stand ${hm(t)}`);
     expect(p.byId('progNote').style.display).toBe('');
+  });
+
+  it('says nothing about a plan read from the cache on purpose (no password)', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    const t = Date.now();
+    p.push({
+      type: 'programme',
+      programme: {
+        state: 'local',
+        now: airing('Wochenmarkt', t - 60_000, t + 3_600_000),
+        next: null,
+        episodeTitle: null,
+        rulesAt: t - 86_400_000,
+      },
+    });
+    expect(p.byId('progNow').textContent).toMatch(/^Jetzt: Wochenmarkt bis /);
+    expect(p.byId('progNote').style.display).toBe('none');
   });
 });
 
@@ -2429,6 +2454,16 @@ describe('meters page — Sendung (the episode guide from blyxa)', () => {
       'Stand von vorhin – blyxa liefert den Ablauf gerade nicht'
     );
     expect(p.byId('gdState').has('warn')).toBe(true);
+    expect(p.byId('gdParts').innerHTML).toContain('Was ist Erfolg?');
+  });
+
+  it('shows the cached guide without a word when there is no password', async () => {
+    const p = boot(LISTINGS);
+    await p.flush();
+    p.push({ type: 'listeners', status: status({ state: 'nologin', guide: 'unavailable' }) });
+    expect(p.byId('guidebox').style.display).toBe('');
+    expect(p.byId('gdState').style.display).toBe('none');
+    expect(p.byId('gdState').has('warn')).toBe(false);
     expect(p.byId('gdParts').innerHTML).toContain('Was ist Erfolg?');
   });
 });

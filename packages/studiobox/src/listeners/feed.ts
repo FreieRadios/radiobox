@@ -75,7 +75,9 @@ export interface ListenerShow {
   endMs: number | null;
 }
 
-export type ListenerState = 'connecting' | 'ok' | 'offline' | 'denied';
+/** `nologin`: no password configured, the box runs on its cache and never
+ *  signs in (the desk stays quiet about it; the health page says so). */
+export type ListenerState = 'connecting' | 'ok' | 'offline' | 'denied' | 'nologin';
 
 /** `none`: blyxa has no episode for the show on air. `unavailable`: blyxa could
  *  not say (the exports are missing, or it is away) — `episode` is then the
@@ -288,6 +290,11 @@ export class ListenerFeed {
     this.loadCache();
   }
 
+  /** A password to sign in with; without one only the cache is read. */
+  private get signIn(): boolean {
+    return !!this.opts.cfg.password;
+  }
+
   /** The cache file's rules and episodes, if there is one and it reads. */
   private loadCache(): void {
     const file = this.opts.cfg.cacheFile;
@@ -417,7 +424,6 @@ export class ListenerFeed {
       this.pickSlot();
       this.updateProgramme();
     }
-    void this.refresh();
     const every = (ms: number, fn: () => void) => {
       const t = setInterval(fn, ms);
       t.unref?.();
@@ -426,6 +432,20 @@ export class ListenerFeed {
     every(SLOT_CHECK_MS, () => this.checkSlot());
     every(PROGRAMME_CHECK_MS, () => this.updateProgramme());
     every(PROGRAMME_CHECK_MS, () => void this.recheckTracks());
+    // Without a password there is no sign-in to try: the box runs on the
+    // cache (the programme, the guides) and the page says the sign-in is
+    // missing, rather than refusing to start.
+    if (!this.signIn) {
+      log.warn(
+        'blyxa: no password (blyxa.password or STUDIOBOX_BLYXA_PASSWORD), no sign-in: ' +
+          (this.rules.length
+            ? `programme from the cache of ${new Date(this.rulesAt).toISOString()}`
+            : 'no programme (no cache either)')
+      );
+      this.update({ state: 'nologin' });
+      return;
+    }
+    void this.refresh();
     every(cfg.pollSeconds * 1000, () => this.request());
     const make = this.opts.socket === undefined ? defaultSocket : this.opts.socket;
     if (make) this.openSocket(make);
@@ -455,6 +475,7 @@ export class ListenerFeed {
 
   /** Fetch now (queued behind a fetch that is still running). */
   refresh(): Promise<void> {
+    if (!this.signIn) return Promise.resolve();
     if (this.running) {
       this.again = true;
       return this.running;
@@ -561,12 +582,15 @@ export class ListenerFeed {
     const ep = live ? pickEpisode(this.episodes, live.slug, live, t) : null;
     // Before blyxa's first answer: `pending` without rules, `offline` with
     // the cache's (what is shown is the last thing blyxa said).
+    // Without a password the cache is the plan, as intended: `local`.
     const state: ProgrammeStatus['state'] =
       this.state.state === 'connecting'
         ? this.fromCache
           ? 'offline'
           : 'pending'
-        : this.state.state;
+        : this.state.state === 'nologin'
+          ? 'local'
+          : this.state.state;
     this.programme = {
       state,
       now: toProgrammeAiring(p.now),
@@ -809,6 +833,7 @@ export class ListenerFeed {
       endMs: airing?.endMs ?? null,
     };
     try {
+      if (!this.signIn) throw new Error('no sign-in');
       if (Date.now() - this.episodesAt > GUIDE_MIN_AGE_MS) {
         this.setEpisodes(await this.session.get(`${this.base}/episodes`));
       }

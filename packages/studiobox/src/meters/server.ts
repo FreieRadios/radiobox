@@ -2795,7 +2795,9 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   document.querySelectorAll('.bxname').forEach(e=>put(e,bxName()));
   renderListeners();renderFolderTabs();renderGuide();if(!pickGuide)refreshPick();}
  function renderListeners(){const st=lisStatus;
-  show(lis.box,!!st);if(!st)return;
+  // Without a password (nologin) there is no feedback to show, and the
+  // health page is the one place that says why.
+  show(lis.box,!!st&&st.state!=='nologin');if(!st||st.state==='nologin')return;
   const cs=st.comments||[],sh=st.show;
   put(lis.show,sh?sh.name:'');
   lis.hearts.textContent=sh?'♥ '+(st.hearts||0):'';
@@ -2841,9 +2843,10 @@ $('trimAuto').onclick=()=>{const r=trimRow();if(!r||!tech()||r.auto===null)retur
   const ep=v.episode||null,g=v.guide;
   const words=g==='pending'?'Lade den Ablauf aus '+bxName()+' …'
    :g==='none'?'Für diese Sendung ist in '+bxName()+' kein Ablauf vorbereitet'
+   :g==='unavailable'&&lisStatus.state==='nologin'?''
    :g==='unavailable'?(ep?'Stand von vorhin – '+bxName()+' liefert den Ablauf gerade nicht':'Der Ablauf aus '+bxName()+' ist nicht abrufbar'):'';
   put(gd.state,words);show(gd.state,!!words);
-  gd.state.classList.toggle('warn',g==='unavailable');
+  gd.state.classList.toggle('warn',!!words&&g==='unavailable');
   gd.title.setAttribute('aria-expanded',gdOpen?'true':'false');
   show(gd.body,gdOpen&&!!ep);
   if(!ep){gdKey='';return;}

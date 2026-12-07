@@ -27,8 +27,9 @@ export interface ProgrammeAiring {
 /** Pushed to every connection as `{ type: 'programme', programme }`. */
 export interface ProgrammeStatus {
   /** `pending` until the rules arrived; `offline`/`denied` keep the last
-   *  known now/next (computed on from the rules read last). */
-  state: 'pending' | 'ok' | 'offline' | 'denied';
+   *  known now/next (computed on from the rules read last); `local` is the
+   *  cache on purpose (no password), said nowhere on the pages. */
+  state: 'pending' | 'ok' | 'offline' | 'denied' | 'local';
   now: ProgrammeAiring | null;
   next: ProgrammeAiring | null;
   /** Title of the episode of `now` (live airings only), when blyxa has one. */

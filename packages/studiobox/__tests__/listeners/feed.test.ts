@@ -835,6 +835,28 @@ describe('ListenerFeed — the rules cache on disk', () => {
     b.feed.stop();
   });
 
+  it('runs on the cache without a password, and never asks blyxa', async () => {
+    const cacheFile = path.join(dir, 'blyxa-cache.json');
+    const a = setup({ cacheFile });
+    a.feed.start();
+    await settle();
+    a.feed.stop();
+
+    const b = setup({ cacheFile, password: '' });
+    b.feed.start();
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(b.blyxa.urls).toEqual([]);
+    expect(b.sock.s.authed).toBeNull();
+    expect(b.prog()).toMatchObject({ state: 'local', now: { slug: 'wochenmarkt' } });
+    expect(b.last().state).toBe('nologin');
+    expect(b.warns.some((w) => w.includes('no password'))).toBe(true);
+    await expect(b.feed.guideOfShow('stadtgefluester')).resolves.toMatchObject({
+      guide: 'unavailable',
+    });
+    expect(b.blyxa.urls).toEqual([]);
+    b.feed.stop();
+  });
+
   it('keeps the guide and playlist of the episode, for a box that starts offline', async () => {
     const cacheFile = path.join(dir, 'blyxa-cache.json');
     const { f } = fakeFiles(['Musik/a.flac']);

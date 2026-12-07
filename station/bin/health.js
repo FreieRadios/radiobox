@@ -661,15 +661,19 @@ async function collect() {
       connecting: ['verbindet', 'info'],
       offline: ['nicht erreichbar', 'warn'],
       denied: ['Anmeldung abgelehnt', 'warn'],
+      nologin: ['kein Passwort', 'warn'],
     }[L.state] || [L.state, 'info'];
+    const nologin = L.state === 'nologin';
     ev.push(
       item(
         blyxaName,
         word[0],
         word[1],
-        [blyxaHost, L.updatedMs ? `zuletzt ${ago(Date.now() - L.updatedMs)}` : '']
-          .filter(Boolean)
-          .join(' · ')
+        nologin
+          ? 'Sendeplan aus dem Zwischenspeicher, keine Hörer-Rückmeldungen · STUDIOBOX_BLYXA_PASSWORD in station.env'
+          : [blyxaHost, L.updatedMs ? `zuletzt ${ago(Date.now() - L.updatedMs)}` : '']
+              .filter(Boolean)
+              .join(' · ')
       )
     );
     ev.push(

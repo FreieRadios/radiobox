@@ -493,6 +493,16 @@ const hm = (ms: number, nowMs: number): string =>
 export async function blyxaChecks(cfg: StudioboxConfig, env: Env): Promise<Check[]> {
   const bx = cfg.blyxa;
   if (!bx.enabled || !env.fetch) return [];
+  if (!bx.password) {
+    return [
+      {
+        name: 'blyxa sign-in',
+        status: 'warn',
+        detail: 'no password: the programme comes only from the cache, no listener feedback',
+        fix: 'set blyxa.password or STUDIOBOX_BLYXA_PASSWORD (station.env)',
+      },
+    ];
+  }
   const session = new BlyxaSession({
     url: bx.url,
     username: bx.username,

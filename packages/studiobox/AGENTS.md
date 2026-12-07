@@ -440,6 +440,11 @@ default; `name` = what the station calls it, default `blyxa`, what the desk's
 words and the health page say (in `ListenerStatus.name`; config keys, logs and
 `doctor` stay "blyxa"); `url`, `app` = the programme app, required, e.g. `radioz-programm`,
 `username`, `password` or `STUDIOBOX_BLYXA_PASSWORD`, `pollSeconds`, `show`).
+Without a password the box still starts (2026-12-02): the feed never signs
+in, runs on the cache file alone (programme, guides, show-named recordings
+as of the last sign-in) and reports `nologin` (programme `local`): the
+pages say nothing about it (no Hörer:innen panel, the guide without "Stand
+von vorhin"), only the health page (:4446) and `doctor` warn.
 studiobox signs in as a read-only device account (`BlyxaSession` from
 `@freieradios/programme`: 15-min token, single-use refresh token, sign in
 again on `invalid-session`; an account with two-factor sign-in is `denied`)
