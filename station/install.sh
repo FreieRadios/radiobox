@@ -260,7 +260,8 @@ if (PUB_NC === "yes" || PUB_WL === "yes") {
   pub.enabled = true;
   pub.nextcloud = { ...(pub.nextcloud || {}), enabled: PUB_NC === "yes", url: NC_URL, username: NC_USER, dir: PUB_NC_DIR, format: PUB_NC_FORMAT };
   pub.welocal = { ...(pub.welocal || {}), enabled: PUB_WL === "yes", url: PUB_WL_URL, status: PUB_WL_STATUS };
-} else if (BOTH === "yes" && ROLE === "playout" && c.publish) {
+} else if (c.publish && (ROLE === "recorder" || BOTH === "yes")) {
+  // Off in station.env: not the placeholder targets of the preset either.
   c.publish.enabled = false;
 }
 // Guests share the WLAN: a token they can guess is a technician they become.
